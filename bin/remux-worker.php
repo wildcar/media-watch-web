@@ -61,10 +61,15 @@ $tmpPath = $sharePath . '.tmp';
 // (5.1) AAC and multi-track sources frequently render silent in the
 // HTML5 player. AAC encoding takes seconds even for a feature-length
 // file — not worth the headache of "copy when possible".
+//
+// Copied HEVC gets the `hvc1` tag: with ffmpeg's default `hev1` Apple
+// players show a black frame (see MediaWatchStorage::shareVideoTag).
+$videoTag = $storage->shareVideoTag($storage->probeVideo($sourcePath)['video_codec']);
 $cmd = sprintf(
-    'ffmpeg -nostdin -y -i %s -map 0:v:0 -c:v copy -map 0:a:0 '
+    'ffmpeg -nostdin -y -i %s -map 0:v:0 -c:v copy %s-map 0:a:0 '
     . '-c:a aac -b:a 192k -ac 2 -movflags +faststart -f mp4 %s 2>&1',
     escapeshellarg($sourcePath),
+    $videoTag !== '' ? '-tag:v ' . $videoTag . ' ' : '',
     escapeshellarg($tmpPath)
 );
 

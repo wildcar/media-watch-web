@@ -48,6 +48,7 @@ media-watch-web/
 │   ├── sweep-missing.php       # hourly: drop records whose file is gone
 │   ├── backfill-dimensions.php # one-off: fill video_width/height
 │   ├── backfill-remux.php      # one-off: queue remux for old records
+│   ├── backfill-hvc1.php       # one-off: re-tag HEVC share files hev1 → hvc1
 │   └── wipe-records.php        # maintenance: clear the registry
 ├── deploy/
 │   ├── apache-vhost.conf

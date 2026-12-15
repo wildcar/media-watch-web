@@ -451,6 +451,41 @@ final class MediaWatchStorage
         return 'copy';
     }
 
+    /**
+     * MP4 sample-entry tag a share file must carry for the given video
+     * codec, or '' when ffmpeg's default is fine.
+     *
+     * ffmpeg tags copied HEVC as `hev1`. Apple players (Safari, iOS,
+     * iPadOS, tvOS) open HEVC in MP4 only as `hvc1`; a `hev1` file gives
+     * them a black frame with working sound. H.264 (`avc1`) needs nothing.
+     */
+    public function shareVideoTag(string $videoCodec): string
+    {
+        return strtolower($videoCodec) === 'hevc' ? 'hvc1' : '';
+    }
+
+    /**
+     * Codec name and container tag of the first video stream, both
+     * lower-case; empty strings when ffprobe cannot read the file.
+     *
+     * @return array{codec:string,tag:string}
+     */
+    public function probeVideoTag(string $path): array
+    {
+        $cmd = sprintf(
+            'ffprobe -v error -select_streams v:0 -of json '
+            . '-show_entries stream=codec_name,codec_tag_string %s 2>/dev/null',
+            escapeshellarg($path)
+        );
+        $output = @shell_exec($cmd);
+        $decoded = is_string($output) ? json_decode($output, true) : null;
+        $stream = is_array($decoded) ? ($decoded['streams'][0] ?? []) : [];
+        return [
+            'codec' => strtolower((string) ($stream['codec_name'] ?? '')),
+            'tag' => strtolower((string) ($stream['codec_tag_string'] ?? '')),
+        ];
+    }
+
     public function setRemuxRunning(string $id): void
     {
         $stmt = $this->pdo->prepare(

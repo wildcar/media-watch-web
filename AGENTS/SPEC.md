@@ -125,6 +125,10 @@ On register, `decideRemux` classifies the file:
 `nohup … &` so the HTTP request returns immediately. The worker:
 
 - carries video with `-c:v copy` (H.264/HEVC ride along);
+- **tags copied HEVC as `hvc1`** (`-tag:v hvc1`): ffmpeg's default for a copied
+  HEVC stream is `hev1`, and Apple players (Safari, iOS, iPadOS) show a black frame
+  with working sound for it. H.264 keeps ffmpeg's default `avc1`. The rule lives in
+  `MediaWatchStorage::shareVideoTag`;
 - **forces stereo AAC audio** (`-c:a aac -b:a 192k -ac 2`) **unconditionally** —
   browsers render 5.1 AAC silent; `audioStrategy` exists but stereo-AAC always wins
   in practice;
@@ -170,6 +174,9 @@ without this `/watch/<id>` 404s and the bot's `/list` shows dead links. Run via 
 `register.php` / `delete.php` (manual single-record CRUD), `remux-worker.php` (spawned
 worker), `sweep-missing.php` (cleanup), `backfill-dimensions.php` (re-probe rows with
 `width=0`), `backfill-remux.php` (re-evaluate remux for pre-feature rows),
+`backfill-hvc1.php` (re-tag `ready` HEVC share files that still carry `hev1`: stream
+copy into `<share>.retag.tmp`, tag and size checked, then renamed over the share file;
+`--dry-run` lists them),
 `wipe-records.php` (one-shot post-migration table clear).
 
 ## Configuration

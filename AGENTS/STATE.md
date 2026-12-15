@@ -17,14 +17,21 @@ an HTTP register/sweep API driven by the bot — no transcode, no Telegram uploa
 - Harness migrated to the `agent-template` layout (PHP-flavoured).
 - 2026-11-08: `DELETE /api/records/{id}?purge=1` (cascade to episodes + unlink
   share mp4s) for the bot's `/torrents` delete-with-files; live on `homesrv`.
+- 2026-12-15: the remux worker tags copied HEVC as `hvc1` (black frame on iPhone and
+  iPad with ffmpeg's default `hev1`); `bin/backfill-hvc1.php` re-tags share files
+  written earlier. Pushed; not yet pulled on `homesrv`.
 
 ## Next
 
-- (when needed) nothing pending; the app follows whatever the bot registers.
+- `git pull --ff-only` on `homesrv`, then `sudo -u www-data php bin/backfill-hvc1.php`
+  for the 15 HEVC share files tagged `hev1`.
 
 ## Open questions
 
-- —
+- The `hvc1` fix is verified with ffprobe only. The owner still has to open
+  `/watch/rt-6803897` on an iPhone or iPad.
+- Original files that are served as they are (`not_needed`: mp4, mov) can carry
+  `hev1` too. The app never modifies originals, so those would need a share copy.
 
 ## Deferred
 

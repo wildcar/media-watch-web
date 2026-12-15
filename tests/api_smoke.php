@@ -22,6 +22,8 @@ $root = dirname(__DIR__);
 $tmp = sys_get_temp_dir() . '/media-watch-smoke-' . bin2hex(random_bytes(4));
 $mediaRoot = $tmp . '/media';
 $dbPath = $tmp . '/db.sqlite';
+$shareDir = $tmp . '/share';
+mkdir($shareDir, 0777, true);
 mkdir($mediaRoot . '/Movie/Sample.Movie.2024.1080p', 0777, true);
 mkdir($mediaRoot . '/Series/Show.S01.1080p', 0777, true);
 mkdir($mediaRoot . '/Series/Друзья (1994)/Сезон 9', 0777, true);
@@ -48,6 +50,10 @@ $env = [
     'MEDIA_WATCH_MEDIA_ROOTS' => $mediaRoot . '/Movie,' . $mediaRoot . '/Series,' . $mediaRoot . '/Series/Друзья (1994)',
     'MEDIA_WATCH_SITE_NAME' => 'Smoke',
     'MEDIA_WATCH_API_TOKEN' => TOKEN,
+    // Without these the remux worker would write into the production
+    // share directory and run under a hard-coded /usr/bin/php.
+    'MEDIA_WATCH_SHARE_DIR' => $shareDir,
+    'MEDIA_WATCH_PHP_CLI' => PHP_BINARY,
 ];
 
 $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
@@ -105,6 +111,37 @@ function assert_eq($expected, $actual, string $msg): void {
         exit(1);
     }
     echo "ok: $msg\n";
+}
+
+/** One-second test clip with the given video encoder and an AC-3 track. */
+function make_clip(string $encoder, string $path): bool {
+    exec(sprintf(
+        'ffmpeg -nostdin -y -v error -f lavfi -i testsrc=d=1:s=320x240:r=25 -f lavfi -i sine=d=1 '
+        . '-c:v %s -pix_fmt yuv420p -c:a ac3 -shortest %s 2>&1',
+        escapeshellarg($encoder),
+        escapeshellarg($path)
+    ), $out, $rc);
+    return $rc === 0 && is_file($path);
+}
+
+/** MP4 sample-entry tag of the first video stream (`avc1`, `hev1`, `hvc1`…). */
+function video_tag(string $path): string {
+    return trim((string) shell_exec(sprintf(
+        'ffprobe -v error -select_streams v:0 -show_entries stream=codec_tag_string -of csv=p=0 %s 2>/dev/null',
+        escapeshellarg($path)
+    )));
+}
+
+function wait_until(callable $done, float $seconds): bool {
+    $deadline = microtime(true) + $seconds;
+    do {
+        clearstatcache();
+        if ($done()) {
+            return true;
+        }
+        usleep(100_000);
+    } while (microtime(true) < $deadline);
+    return false;
 }
 
 global $mediaRoot;
@@ -272,6 +309,48 @@ $idsNow = (call('GET', '/api/records', null, TOKEN))[1]['ids'] ?? [];
 assert_eq(true, in_array('rt-9999999-s01e01', $idsNow, true), 'other series untouched by purge');
 [$code, $body] = call('DELETE', '/api/records/rt-12345?purge=1', null, TOKEN);
 assert_eq(404, $code, 'second purge returns 404');
+
+// 12c) The remux worker tags copied HEVC as `hvc1` — Apple players show a
+//      black frame for ffmpeg's default `hev1` — and leaves H.264 at
+//      `avc1`. backfill-hvc1.php repairs a share file that still carries
+//      the old tag. Needs ffmpeg with libx264 and libx265; skipped without.
+$hevcSrc = $mediaRoot . '/Movie/Clip.hevc.mkv';
+$h264Src = $mediaRoot . '/Movie/Clip.h264.mkv';
+if (make_clip('libx265', $hevcSrc) && make_clip('libx264', $h264Src)) {
+    foreach ([['rt-7000001', $hevcSrc, 'hvc1'], ['rt-7000002', $h264Src, 'avc1']] as [$mediaId, $src, $tag]) {
+        [$code, $body] = call('POST', '/api/register', [
+            'path' => $src,
+            'title' => 'Clip',
+            'kind' => 'movie',
+            'media_id' => $mediaId,
+        ], TOKEN);
+        assert_eq(200, $code, "$tag clip → 200");
+        $share = $shareDir . '/' . $mediaId . '.mp4';
+        $ready = wait_until(static fn() => is_file($share) && !file_exists($share . '.lock'), 30);
+        assert_eq(true, $ready, "$tag clip: remux worker wrote the share file");
+        assert_eq($tag, video_tag($share), "$tag clip: share file tag");
+    }
+
+    // A share file as the worker wrote it before the fix.
+    $share = $shareDir . '/rt-7000001.mp4';
+    exec(sprintf(
+        'ffmpeg -nostdin -y -v error -i %s -c copy -f mp4 %s 2>&1',
+        escapeshellarg($hevcSrc),
+        escapeshellarg($share)
+    ));
+    assert_eq('hev1', video_tag($share), 'old-style share file carries hev1');
+    exec(sprintf(
+        'MEDIA_WATCH_DB_PATH=%s MEDIA_WATCH_SHARE_DIR=%s php %s 2>&1',
+        escapeshellarg($dbPath),
+        escapeshellarg($shareDir),
+        escapeshellarg($root . '/bin/backfill-hvc1.php')
+    ), $backfillOut, $backfillRc);
+    assert_eq(0, $backfillRc, 'backfill-hvc1 exits 0');
+    assert_eq('hvc1', video_tag($share), 'backfill-hvc1 re-tags the share file');
+    assert_eq('avc1', video_tag($shareDir . '/rt-7000002.mp4'), 'backfill-hvc1 leaves H.264 alone');
+} else {
+    echo "skip: hvc1 tag checks (ffmpeg with libx264 and libx265 not available)\n";
+}
 
 // 13) sweep-missing.php drops records whose file_path no longer exists.
 //     Ran last because it deletes a record several earlier tests built on.

@@ -11,6 +11,11 @@ MEMORY.md = durable facts; current state → STATE.md; iteration log → HISTORY
 
 - **Stereo AAC is mandatory for share files.** Browsers play 5.1 AAC silent, so the
   remux worker forces `-c:a aac -b:a 192k -ac 2` regardless of source layout.
+- **HEVC share files must be tagged `hvc1`.** ffmpeg writes a copied HEVC stream
+  into MP4 as `hev1`; Safari on iPhone and iPad then plays the sound over a black
+  frame. Found 2026-12-15 on `rt-6803897`: all 15 HEVC share files on the media
+  host were `hev1`. Check a file with
+  `ffprobe -v error -select_streams v:0 -show_entries stream=codec_tag_string -of csv=p=0 <file>`.
 - **Telegram needs `og:video:width`/`og:video:height`.** Without them the inline
   player is refused and the link degrades to a plain card — `og:video` alone isn't
   enough. `@WebpageBot` must re-crawl after og tags change.
