@@ -19,19 +19,21 @@ an HTTP register/sweep API driven by the bot — no transcode, no Telegram uploa
   share mp4s) for the bot's `/torrents` delete-with-files; live on `homesrv`.
 - 2026-12-15: the remux worker tags copied HEVC as `hvc1` (black frame on iPhone and
   iPad with ffmpeg's default `hev1`); `bin/backfill-hvc1.php` re-tags share files
-  written earlier. Pushed; not yet pulled on `homesrv`.
+  written earlier. Live on `homesrv` since 2026-12-15; the backfill re-tagged all 15
+  HEVC share files (96 GiB, 0 failed) and the owner confirmed on an iPhone that
+  `/watch/rt-6803897` now shows the picture.
 
 ## Next
 
-- `git pull --ff-only` on `homesrv`, then `sudo -u www-data php bin/backfill-hvc1.php`
-  for the 15 HEVC share files tagged `hev1`.
+- Nothing queued.
 
 ## Open questions
 
-- The `hvc1` fix is verified with ffprobe only. The owner still has to open
-  `/watch/rt-6803897` on an iPhone or iPad.
+- Some videos reportedly play without sound on iPhone or iPad. No example yet, cause
+  unknown.
 - Original files that are served as they are (`not_needed`: mp4, mov) can carry
   `hev1` too. The app never modifies originals, so those would need a share copy.
+  On 2026-12-15 all 12 such records on `homesrv` were H.264, so none is affected.
 
 ## Deferred
 

@@ -9,7 +9,7 @@ cross-repo log is `../AGENTS/HISTORY.md`.
 - What: the remux worker adds `-tag:v hvc1` when the copied video is HEVC (`Storage::shareVideoTag`); new `bin/backfill-hvc1.php` re-tags existing share files by stream copy; the smoke test builds HEVC and H.264 clips and checks the tags (51 checks), with its own share dir.
 - Why: `/watch/rt-6803897` showed a black frame with sound on iPhone and iPad — the share mp4 carried ffmpeg's default `hev1`, which Apple players do not open.
 - Files: `bin/remux-worker.php`, `bin/backfill-hvc1.php`, `src/Storage.php`, `tests/api_smoke.php`, `AGENTS/{SPEC,MEMORY,STATE}.md`, `README.md`.
-- Next: `git pull --ff-only` on `homesrv`, run the backfill, owner checks on a device.
+- Result: pulled on `homesrv` the same day; the backfill re-tagged 15 files (96 GiB) in about 75 minutes, 0 failed; the owner confirmed on an iPhone that `/watch/rt-6803897` shows the picture.
 
 ## 2026-11-08 · DELETE /api/records/{id}?purge=1
 - What: `Storage::purge` drops the record plus child ids (`<id>-…`) and unlinks their share mp4s; exposed as `?purge=1` on DELETE.
