@@ -53,9 +53,10 @@ on any device: the original when it already does, otherwise a lite copy
 Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
 
 1. ~~Plex merge check~~ — seen on the live library 2026-12-16: a film merges into
-   one item with two versions. By itself Plex plays the better one (the original),
-   per the owner; the lite version has to be chosen by hand under "Watch Version".
-   Still to look at: an episode.
+   one item with two versions. On home Wi-Fi with no quality limit Plex played the
+   original, which says nothing about limited quality. Still to look at: an
+   episode, and one play with the client limited to 8 Mbps 1080p (see Open
+   questions).
 2. ~~`git pull` on `homesrv`; install the lite timer~~ — done 2026-12-16, switch on.
 3. ~~Worker on `homepc`~~ — installed by the `toolbox` session 2026-12-16, encoding.
 4. Download one new film and follow it from registration to `.lite.mp4` and to the
@@ -73,8 +74,14 @@ Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
   `hev1` too. The app never modifies originals, so those would need a share copy.
   On 2026-12-15 all 12 such records on `homesrv` were H.264, so none is affected.
 - Plex merges a film's `Name.mkv` and `Name.lite.mp4` into one item with two
-  versions (seen 2026-12-16) and by itself plays the original, so in Plex the lite
-  copy is a manual choice, not an automatic fallback. Not looked at: episodes, and whether `.plexignore`
+  versions (seen 2026-12-16). Which one it plays under a quality limit is open:
+  Plex's docs only say "the most suitable version"; forum reports are mixed (picks
+  a version that direct-plays under the limit vs. takes the biggest file and
+  transcodes it). The one observation so far — original on unlimited home Wi-Fi —
+  fits both. Test: client quality 8 Mbps 1080p, play without choosing a version,
+  read Direct Play / Transcode and the bitrate in the Plex dashboard. A limit
+  under the copy's ~5 Mbps (e.g. 4 Mbps 720p) cannot direct-play the lite copy
+  either. Not looked at: episodes, and whether `.plexignore`
   with `*.lite.mp4` works on this Plex version (matters for `Clip` only).
 - `www-data` could not write into `Clip/<folder>` created by `movie` (2775, group
   `movie`); the owner opened the `Clip` tree on 2026-12-16. Whether new folders
