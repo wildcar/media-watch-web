@@ -53,8 +53,9 @@ on any device: the original when it already does, otherwise a lite copy
 Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
 
 1. ~~Plex merge check~~ — seen on the live library 2026-12-16: a film merges into
-   one item with two versions. Still to look at: an episode, and which version
-   Plex picks by itself when quality is limited.
+   one item with two versions. By itself Plex plays the better one (the original),
+   per the owner; the lite version has to be chosen by hand under "Watch Version".
+   Still to look at: an episode.
 2. ~~`git pull` on `homesrv`; install the lite timer~~ — done 2026-12-16, switch on.
 3. ~~Worker on `homepc`~~ — installed by the `toolbox` session 2026-12-16, encoding.
 4. Download one new film and follow it from registration to `.lite.mp4` and to the
@@ -72,7 +73,8 @@ Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
   `hev1` too. The app never modifies originals, so those would need a share copy.
   On 2026-12-15 all 12 such records on `homesrv` were H.264, so none is affected.
 - Plex merges a film's `Name.mkv` and `Name.lite.mp4` into one item with two
-  versions (seen 2026-12-16). Not looked at: episodes, and whether `.plexignore`
+  versions (seen 2026-12-16) and by itself plays the original, so in Plex the lite
+  copy is a manual choice, not an automatic fallback. Not looked at: episodes, and whether `.plexignore`
   with `*.lite.mp4` works on this Plex version (matters for `Clip` only).
 - `www-data` could not write into `Clip/<folder>` created by `movie` (2775, group
   `movie`); the owner opened the `Clip` tree on 2026-12-16. Whether new folders
