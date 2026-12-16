@@ -141,7 +141,8 @@ exactly once through `{in}` and `{out}`.
 python3 -m unittest discover -s worker -p 'test_*.py'
 ```
 
-On Windows the launcher is `py` (or `python`) instead of `python3`.
+On Windows the command is `python` instead of `python3` (the `py` launcher is
+not always on `Path`).
 
 They run the worker against a fake site and a fake ffmpeg. The fake is a Python
 script started through the interpreter that runs the tests, so it needs neither
