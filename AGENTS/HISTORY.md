@@ -5,6 +5,11 @@ cross-repo log is `../AGENTS/HISTORY.md`.
 
 ---
 
+## 2026-12-16 · Watch page: quality label follows the copy's real size
+- What: the "Скачать лёгкую версию" note showed a fixed "1080p"; it now names 1080p/720p/480p by the copy's long side, or nothing for smaller frames.
+- Why: first fast copy on `homesrv` was 1280x720 and was labelled 1080p.
+- Files: `public/watch.php`, `tests/lite_checks.php`.
+
 ## 2026-12-16 · Lite copies: one playable MP4 next to every original
 - What: with `lite_enabled`, registration probes the file and takes one of three paths (original fits / fast copy by this host / full encode from a queue); `/api/lite/*` for a pull worker with its own token and 5-minute leases; `bin/lite-local.php` encodes here when the worker is away and yields a job under 50 %; watch/series pages show progress and two downloads; `worker/lite_worker.py`; `bin/backfill-lite.php`. Off by default.
 - Why: share files were as heavy as the originals (up to 19 GB) and did not open everywhere (black frame, missing sound on iPhone/iPad); `.avi`/`mpeg4` had no playable version; `Share/` took 199 GB.

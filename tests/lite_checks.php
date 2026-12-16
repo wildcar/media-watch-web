@@ -363,6 +363,7 @@ assert_eq('', lite_row($liteDb, 'rt-8000003')['share_path'], 'transition: share_
 [$code, $page] = lite_get('/watch.php?id=rt-8000003');
 assert_eq(true, str_contains($page, '<video') && str_contains($page, 'share=1'), 'ready: the page plays the lite copy');
 assert_eq(true, str_contains($page, 'Скачать лёгкую версию') && str_contains($page, 'Скачать оригинал'), 'ready: two download links');
+assert_eq(false, str_contains($page, '1080p'), 'ready: a small copy is not labelled 1080p');
 [$code, , $type] = lite_get('/stream.php?id=rt-8000003&share=1', true);
 assert_eq([200, 'video/mp4'], [$code, $type], 'ready: ?share=1 serves the lite copy');
 

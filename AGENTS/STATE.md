@@ -25,15 +25,24 @@ on any device: the original when it already does, otherwise a lite copy
   HEVC share files (96 GiB, 0 failed) and the owner confirmed on an iPhone that
   `/watch/rt-6803897` now shows the picture.
 
-- 2026-12-16: **lite copies implemented, not deployed.** Three paths at
+- 2026-12-16: **lite copies implemented; live on `homesrv` the same day** (see the
+  next entry). Three paths at
   registration, the encode queue with `/api/lite/*`, local encoding
   (`bin/lite-local.php` + `deploy/media-watch-lite.{service,timer}`), the watch and
   series pages, `bin/backfill-lite.php`, and the worker (`worker/lite_worker.py`).
   Everything sits behind `lite_enabled`, off by default: with it off the site
   behaves as before. Checked on the dev host only: `php tests/api_smoke.php`
   (lite checks run real ffmpeg, including the HDR chain and the real worker) and
-  the worker's unit tests. Nothing has run on `homesrv`, on `homepc`, on Windows, or
-  against Plex.
+  the worker's unit tests.
+- 2026-12-16, `homesrv`, seen from outside over the API (no shell access from dev):
+  `lite_enabled` on, backfill done, 63 records — 11 `not_needed`, 22 fast copies
+  (first one `ready` and served: `/watch/rt-5620949-s01e01`, 837 MB vs 1013 MB),
+  28 encodes, 1 `failed`. Records still waiting keep playing from `Share`.
+  Open points: (a) no worker has ever called in, so this host encodes alone at
+  7–9 fps (~5 h per film, 28 in the queue); (b) `dl-1e5b0b3a5a99` failed with
+  `not_writable:` on `/mnt/storage/Media/Video/Clip/Промкаст`; (c) HDR colours and
+  the Plex merge are still unchecked; (d) the "720p" label fix (`watch.php`) is
+  pushed but needs one more `git pull` on `homesrv`.
 
 ## Next
 
@@ -43,7 +52,7 @@ Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
    profile, put the copies next to the originals, refresh Plex. Note whether Plex
    merges the two files into one item and which version it picks when quality is
    limited. Not merged → `.plexignore` with `*.lite.mp4` in the library roots.
-2. `git pull` on `homesrv` with `lite_enabled` off; install the lite timer.
+2. ~~`git pull` on `homesrv`; install the lite timer~~ — done 2026-12-16, switch on.
 3. Install the worker on `homepc` (done by the `toolbox` session; it needs
    `worker/lite_worker.py`, `worker/README.md` and the worker token).
 4. Set `worker_token`, `media_base`, `lite_enabled`; download one new film and

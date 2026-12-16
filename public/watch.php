@@ -83,6 +83,15 @@ $originalSize = is_file($originalPath) ? (int) filesize($originalPath) : 0;
 $liteSize = $playerMode === 'lite' ? (int) filesize($playback['path']) : 0;
 $liteDownloadUrl = $shareStreamUrl . '&download=1';
 $liteFilename = $playerMode === 'lite' ? basename($playback['path']) : '';
+// The usual name of the copy's frame size, by its long side. A fast copy
+// keeps the size of its source, so it is not always 1080p.
+$liteLong = max($videoWidth, $videoHeight);
+$liteQuality = match (true) {
+    $liteLong >= 1900 => '1080p',
+    $liteLong >= 1260 => '720p',
+    $liteLong >= 840 => '480p',
+    default => '',
+};
 
 // og:video should point at whatever is actually playable, so Telegram
 // can build an inline preview. If nothing is playable yet, drop the
@@ -332,7 +341,7 @@ $ogVideoType = $isPlayable ? $playerMime : '';
 <?php if ($playerMode === 'lite'): ?>
             <div class="download">
                 📥 <a href="<?= e($liteDownloadUrl) ?>" download="<?= e($liteFilename) ?>">Скачать лёгкую версию</a>
-                <span>(<?= e(format_size($liteSize)) ?>, 1080p)</span>
+                <span>(<?= e(format_size($liteSize)) ?><?= $liteQuality !== '' ? ', ' . $liteQuality : '' ?>)</span>
             </div>
 <?php endif; ?>
             <div class="download">
