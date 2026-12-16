@@ -3,3 +3,6 @@
 /var/*.sqlite-*
 /var/*.log
 
+/worker/lite-worker.toml
+/worker/*.log
+__pycache__/

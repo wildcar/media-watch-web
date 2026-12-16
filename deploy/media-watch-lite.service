@@ -1,0 +1,18 @@
+[Unit]
+Description=media-watch-web: lite-copy queue tick (housekeeping, encode here when the worker is away)
+Documentation=https://github.com/wildcar/media-watch-web
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/media-watch-web
+# 0664 lite copies: Plex and the torrent client must be able to delete them.
+UMask=0002
+ExecStart=/usr/bin/php /opt/media-watch-web/bin/lite-local.php --quiet
+# One run encodes a whole film: hours on this host. Never time it out.
+TimeoutStartSec=infinity
+# ffmpeg itself is started through `nice -n 19 ionice -c 3`; this covers
+# the PHP side and a host without those tools.
+Nice=19
+IOSchedulingClass=idle

@@ -30,6 +30,23 @@ $seriesTitle = preg_replace('/\s+—\s+S\d+E\d+\s*$/u', '', $firstTitle) ?: $fir
 $siteName = (string) app_config()['site_name'];
 $pageTitle = $seriesTitle . ' — серии · ' . $siteName;
 
+// Per-episode state for the list: nothing next to an episode that plays,
+// a short note next to one that does not yet (or never will).
+$storage = app_storage();
+foreach ($episodes as $i => $ep) {
+    $record = $ep['record'];
+    $mode = $storage->playback($record)['mode'];
+    $episodes[$i]['state_class'] = $mode;
+    $episodes[$i]['state'] = match (true) {
+        in_array($mode, ['lite', 'share', 'original'], true) => '',
+        $mode === 'pending' && $record['lite_status'] === 'running' && $record['lite_mode'] === 'encode' =>
+            'готовится, ' . number_format((float) $record['lite_percent'], 0, ',', ' ') . ' %',
+        $mode === 'pending' && $record['lite_status'] === 'pending' && $record['lite_mode'] === 'encode' => 'в очереди',
+        $mode === 'pending' => 'готовится',
+        default => 'только скачать',
+    };
+}
+
 // Group by season for a cleaner UI on long shows.
 $bySeason = [];
 foreach ($episodes as $ep) {
@@ -126,6 +143,13 @@ ksort($bySeason);
             min-width: 0;
             overflow-wrap: anywhere;
         }
+        .ep-state {
+            flex: 0 0 auto;
+            color: var(--muted);
+            font-size: 0.85rem;
+            white-space: nowrap;
+        }
+        .ep-state.failed, .ep-state.unplayable { color: #fca5a5; }
         footer {
             padding: 1rem 1.25rem 1.25rem;
             border-top: 1px solid var(--line);
@@ -150,6 +174,9 @@ ksort($bySeason);
                 <a href="<?= e(full_url('/watch/' . rawurlencode((string) $ep['id']))) ?>">
                     <span class="ep-code">S<?= sprintf('%02d', $ep['season']) ?>E<?= sprintf('%02d', $ep['episode']) ?></span>
                     <span class="ep-title"><?= e((string) $ep['title']) ?></span>
+<?php if ($ep['state'] !== ''): ?>
+                    <span class="ep-state <?= e($ep['state_class']) ?>"><?= e($ep['state']) ?></span>
+<?php endif; ?>
                 </a>
             </li>
 <?php endforeach; ?>

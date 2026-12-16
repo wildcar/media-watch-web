@@ -22,5 +22,40 @@ return [
     // Requires libapache2-mod-xsendfile + an XSendFilePath whitelist;
     // see env.md for the full setup.
     'use_xsendfile' => false,
+
+    // --- Lite copies -------------------------------------------------
+    // One MP4 that plays everywhere (H.264 1080p, stereo AAC), written
+    // next to the original as `<name>.lite.mp4`. Off: the app works as
+    // before and remuxes into Share/.
+    'lite_enabled' => false,
+
+    // Bearer token of the encode worker (worker/lite_worker.py). Use a
+    // different value than `api_token`. Empty: the worker endpoints
+    // under /api/lite/ answer 503.
+    'worker_token' => '',
+
+    // The folder the worker's network share points at; job paths are
+    // sent relative to it. Unfinished copies go to
+    // <media_base>/Video/.lite-tmp, which must stay outside Plex libraries.
+    'media_base' => '/mnt/storage/Media',
+
+    // Encode profile.
+    'lite_height' => 1080,
+    'lite_crf' => 22,
+    'lite_maxrate_kbps' => 5000,
+
+    // H.264 video at or under this bitrate is "already light": the video
+    // stream is copied, only the audio is re-encoded (minutes, not hours).
+    'lite_light_kbps' => 6000,
+    // true: encode those light sources as well.
+    'lite_encode_all' => false,
+
+    // The server encodes by itself once no worker has asked for a job
+    // for this many seconds. One film takes 4-6 hours here.
+    'lite_local_enabled' => true,
+    'lite_local_idle_seconds' => 180,
+
+    // No job is handed out while the media disk has less free space.
+    'lite_min_free_gb' => 50,
 ];
 

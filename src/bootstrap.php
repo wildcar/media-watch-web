@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Storage.php';
 require_once __DIR__ . '/Streamer.php';
+require_once __DIR__ . '/LiteProfile.php';
+require_once __DIR__ . '/LiteQueue.php';
+require_once __DIR__ . '/LiteRunner.php';
 
 function app_root(): string
 {
@@ -35,6 +38,40 @@ function app_config(): array
             getenv('MEDIA_WATCH_USE_XSENDFILE') ?: '',
             FILTER_VALIDATE_BOOLEAN
         ),
+
+        // --- Lite copies (see AGENTS/SPEC.md, "Lite copies") ---------
+        // Master switch. Off: the app behaves as before (remux into
+        // Share/), no lite job is created or handed out.
+        'lite_enabled' => app_env_bool('MEDIA_WATCH_LITE_ENABLED', false),
+        // Bearer token of the encode worker. Empty: the worker endpoints
+        // under /api/lite/ answer 503. Never reuse the bot's api_token.
+        'worker_token' => getenv('MEDIA_WATCH_WORKER_TOKEN') ?: '',
+        // Directory the worker's network share points at. Job paths are
+        // sent relative to it (`Video/Movie/x.mkv`).
+        'media_base' => getenv('MEDIA_WATCH_MEDIA_BASE') ?: '/mnt/storage/Media',
+        // Unfinished copies. Must be on the same filesystem as the media
+        // and outside every Plex library. Empty: <media_base>/Video/.lite-tmp
+        'lite_tmp_dir' => getenv('MEDIA_WATCH_LITE_TMP_DIR') ?: '',
+        // Encode profile.
+        'lite_height' => app_env_int('MEDIA_WATCH_LITE_HEIGHT', 1080),
+        'lite_crf' => app_env_int('MEDIA_WATCH_LITE_CRF', 22),
+        'lite_maxrate_kbps' => app_env_int('MEDIA_WATCH_LITE_MAXRATE_KBPS', 5000),
+        'lite_preset' => getenv('MEDIA_WATCH_LITE_PRESET') ?: 'medium',
+        // A source whose H.264 video is at or below this bitrate is "already
+        // light": it gets a stream copy instead of an encode.
+        'lite_light_kbps' => app_env_int('MEDIA_WATCH_LITE_LIGHT_KBPS', 6000),
+        // On: light sources are encoded too instead of stream-copied.
+        'lite_encode_all' => app_env_bool('MEDIA_WATCH_LITE_ENCODE_ALL', false),
+        // Queue rules.
+        'lite_lease_seconds' => app_env_int('MEDIA_WATCH_LITE_LEASE_SECONDS', 300),
+        'lite_min_free_gb' => app_env_int('MEDIA_WATCH_LITE_MIN_FREE_GB', 50),
+        'lite_max_attempts' => app_env_int('MEDIA_WATCH_LITE_MAX_ATTEMPTS', 3),
+        // The server encodes by itself (bin/lite-local.php) once no worker
+        // has asked for a job for this many seconds.
+        'lite_local_enabled' => app_env_bool('MEDIA_WATCH_LITE_LOCAL_ENABLED', true),
+        'lite_local_idle_seconds' => app_env_int('MEDIA_WATCH_LITE_LOCAL_IDLE_SECONDS', 180),
+        'ffmpeg_bin' => getenv('MEDIA_WATCH_FFMPEG_BIN') ?: 'ffmpeg',
+        'ffprobe_bin' => getenv('MEDIA_WATCH_FFPROBE_BIN') ?: 'ffprobe',
     ];
 
     $localConfigPath = $root . '/config.local.php';
@@ -51,8 +88,29 @@ function app_config(): array
     $config['api_token'] = (string) ($config['api_token'] ?? '');
     $config['share_dir'] = rtrim((string) ($config['share_dir'] ?? ''), DIRECTORY_SEPARATOR);
     $config['media_roots'] = app_normalize_media_roots($config['media_roots']);
+    $config['worker_token'] = (string) ($config['worker_token'] ?? '');
+    $config['media_base'] = rtrim((string) ($config['media_base'] ?? ''), DIRECTORY_SEPARATOR);
+    $config['lite_tmp_dir'] = rtrim((string) ($config['lite_tmp_dir'] ?? ''), DIRECTORY_SEPARATOR);
+    if ($config['lite_tmp_dir'] === '') {
+        $config['lite_tmp_dir'] = $config['media_base'] . '/Video/.lite-tmp';
+    }
 
     return $config;
+}
+
+function app_env_bool(string $name, bool $default): bool
+{
+    $raw = getenv($name);
+    if ($raw === false || $raw === '') {
+        return $default;
+    }
+    return filter_var($raw, FILTER_VALIDATE_BOOLEAN);
+}
+
+function app_env_int(string $name, int $default): int
+{
+    $raw = getenv($name);
+    return $raw === false || $raw === '' || !is_numeric($raw) ? $default : (int) $raw;
 }
 
 function app_storage(): MediaWatchStorage
@@ -68,7 +126,40 @@ function app_storage(): MediaWatchStorage
         $config['media_roots'],
         $config['share_dir']
     );
+    $storage->attachLite(new MediaWatchLiteQueue($storage, new MediaWatchLiteProfile($config), $config));
     return $storage;
+}
+
+function app_lite(): MediaWatchLiteQueue
+{
+    return app_storage()->lite();
+}
+
+/** `3,4 ГБ` / `812 МБ` — sizes on the watch page. */
+function format_size(int $bytes): string
+{
+    if ($bytes >= 1024 ** 3) {
+        return number_format($bytes / 1024 ** 3, 1, ',', ' ') . ' ГБ';
+    }
+    return number_format(max(1, (int) round($bytes / 1024 ** 2)), 0, ',', ' ') . ' МБ';
+}
+
+/** `1 ч 20 мин` / `35 мин` / `меньше минуты`. */
+function format_eta(int $seconds): string
+{
+    if ($seconds < 60) {
+        return 'меньше минуты';
+    }
+    $hours = intdiv($seconds, 3600);
+    $minutes = (int) round(($seconds % 3600) / 60);
+    if ($minutes === 60) {
+        $hours++;
+        $minutes = 0;
+    }
+    if ($hours === 0) {
+        return $minutes . ' мин';
+    }
+    return $minutes === 0 ? $hours . ' ч' : $hours . ' ч ' . $minutes . ' мин';
 }
 
 function app_parse_media_roots(string $value): array

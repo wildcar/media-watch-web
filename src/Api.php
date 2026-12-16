@@ -12,6 +12,15 @@ declare(strict_types=1);
  * Auth: Bearer token (`api_token` in config.local.php or
  * `MEDIA_WATCH_API_TOKEN` env). Endpoint returns 503 if no token is
  * configured — refusing to run as an open relay.
+ *
+ * Lite-copy queue (see AGENTS/SPEC.md, "Lite copies"):
+ *   GET    /api/lite/status                  — queue state; bot or worker token
+ *   POST   /api/lite/claim                   — worker asks for a job
+ *   POST   /api/lite/jobs/{job}/heartbeat    — worker reports progress
+ *   POST   /api/lite/jobs/{job}/complete     — worker finished the file
+ *   POST   /api/lite/jobs/{job}/fail         — worker gave up
+ * The four worker calls take the worker's own token (`worker_token` /
+ * `MEDIA_WATCH_WORKER_TOKEN`) and answer 503 while it is empty.
  */
 final class MediaWatchApi
 {
@@ -68,6 +77,11 @@ final class MediaWatchApi
     {
         $this->emitJsonHeaders();
 
+        if (str_starts_with($path, '/api/lite/')) {
+            $this->handleLite($method, rtrim($path, '/'));
+            return;
+        }
+
         $token = (string) ($this->config['api_token'] ?? '');
         if ($token === '') {
             $this->respond(503, ['error' => 'api_disabled', 'message' => 'API token is not configured']);
@@ -104,6 +118,116 @@ final class MediaWatchApi
             return false;
         }
         return hash_equals($expectedToken, $header);
+    }
+
+    /**
+     * The lite-copy queue. The worker has its own token and can do
+     * nothing but work the queue; the bot's token only reads the state.
+     */
+    private function handleLite(string $method, string $path): void
+    {
+        $bearer = $this->bearerHeader();
+        $apiToken = (string) ($this->config['api_token'] ?? '');
+        $workerToken = (string) ($this->config['worker_token'] ?? '');
+        $isBot = $apiToken !== '' && $bearer !== null && hash_equals($apiToken, $bearer);
+        $isWorker = $workerToken !== '' && $bearer !== null && hash_equals($workerToken, $bearer);
+        $queue = $this->storage->lite();
+
+        if ($method === 'GET' && $path === '/api/lite/status') {
+            if ($apiToken === '' && $workerToken === '') {
+                $this->respond(503, ['error' => 'api_disabled', 'message' => 'API token is not configured']);
+                return;
+            }
+            if (!$isBot && !$isWorker) {
+                $this->respond(401, ['error' => 'unauthorized', 'message' => 'Invalid or missing bearer token']);
+                return;
+            }
+            $ids = null;
+            if (isset($_GET['ids']) && is_string($_GET['ids'])) {
+                $ids = array_values(array_filter(array_map('trim', explode(',', $_GET['ids'])), 'strlen'));
+            }
+            $this->respond(200, $queue->status($ids));
+            return;
+        }
+
+        if ($workerToken === '') {
+            $this->respond(503, ['error' => 'lite_api_disabled', 'message' => 'Worker token is not configured']);
+            return;
+        }
+        if (!$isWorker) {
+            $this->respond(401, ['error' => 'unauthorized', 'message' => 'Invalid or missing worker token']);
+            return;
+        }
+        if ($method !== 'POST') {
+            $this->respond(404, ['error' => 'not_found', 'message' => 'Unknown endpoint']);
+            return;
+        }
+        $body = $this->readJsonBody() ?? [];
+
+        if ($path === '/api/lite/claim') {
+            $worker = $this->workerName($body['worker'] ?? '');
+            $queue->touchWorker($worker);
+            $job = $queue->claim($worker, true);
+            if ($job === null) {
+                http_response_code(204);
+                return;
+            }
+            $this->respond(200, [
+                'job_id' => $job['job_id'],
+                'record_id' => $job['id'],
+                // Relative to the media share, always with forward
+                // slashes; the worker joins them onto its own mount.
+                'source' => $job['source_rel'],
+                'output' => $job['output_rel'],
+                'argv' => $job['argv'],
+                'duration_seconds' => $job['duration_seconds'],
+                'lease_seconds' => $job['lease_seconds'],
+            ]);
+            return;
+        }
+
+        if (preg_match('#^/api/lite/jobs/([a-f0-9]{8,64})/(heartbeat|complete|fail)$#', $path, $m) !== 1) {
+            $this->respond(404, ['error' => 'not_found', 'message' => 'Unknown endpoint']);
+            return;
+        }
+        [, $jobId, $action] = $m;
+        $lost = ['error' => 'job_lost', 'message' => 'The job is not held under this id; stop working on it'];
+
+        if ($action === 'heartbeat') {
+            $ok = $queue->heartbeat($jobId, (float) ($body['percent'] ?? 0), (float) ($body['fps'] ?? 0));
+            if ($ok) {
+                $queue->touchWorker(is_string($body['worker'] ?? null) ? $this->workerName($body['worker']) : '');
+            }
+            $this->respond($ok ? 200 : 409, $ok ? ['ok' => true, 'lease_seconds' => $queue->leaseSeconds()] : $lost);
+            return;
+        }
+        if ($action === 'fail') {
+            $ok = $queue->fail($jobId, (string) ($body['error'] ?? ''));
+            $this->respond($ok ? 200 : 409, $ok ? ['ok' => true] : $lost);
+            return;
+        }
+        $done = $queue->complete($jobId);
+        match ($done['code']) {
+            200 => $this->respond(200, ['ok' => true, 'status' => 'ready', 'record_id' => $done['id']]),
+            422 => $this->respond(422, [
+                'error' => 'verification_failed',
+                'message' => $done['error'],
+                'record_id' => $done['id'],
+            ]),
+            default => $this->respond(409, $lost),
+        };
+    }
+
+    /** A worker's display name: short, printable, never one of ours. */
+    private function workerName(mixed $raw): string
+    {
+        $name = is_string($raw) ? preg_replace('/[^A-Za-z0-9._-]/', '', $raw) : '';
+        $name = substr((string) $name, 0, 40);
+        if ($name === '') {
+            $name = 'worker';
+        }
+        $reserved = [MediaWatchLiteQueue::LOCAL_WORKER, MediaWatchLiteQueue::REMUX_WORKER];
+        return in_array($name, $reserved, true) ? 'worker-' . $name : $name;
     }
 
     private function bearerHeader(): ?string
@@ -173,6 +297,9 @@ final class MediaWatchApi
         $warnings = [];
         $records = [];
         $baseId = $mediaId;
+        // Every file of this call joins the lite queue at the same moment;
+        // within it the order is by id, so episodes are encoded in sequence.
+        $queuedAt = gmdate('Y-m-d\TH:i:s\Z');
 
         foreach ($files as $entry) {
             if (isset($entry['warning'])) {
@@ -228,6 +355,7 @@ final class MediaWatchApi
                     'poster_url' => $posterUrl,
                     'kind' => $kind,
                     'mime_type' => $mimeType,
+                    'lite_queued_at' => $queuedAt,
                 ]);
             } catch (Throwable $e) {
                 $warnings[] = sprintf('failed: %s (%s)', basename($file), $e->getMessage());
@@ -243,6 +371,10 @@ final class MediaWatchApi
                 'episode' => $episode,
                 'watch_url' => full_url('/watch/' . rawurlencode($stored['id'])),
                 'stream_url' => full_url('/stream/' . rawurlencode($stored['id'])),
+                // '' while lite copies are off. `pending` / `running`:
+                // the link exists but the video is still being prepared.
+                'lite_status' => $stored['lite_status'],
+                'lite_mode' => $stored['lite_mode'],
             ];
         }
 
@@ -285,6 +417,7 @@ final class MediaWatchApi
                 'deleted' => $deleted,
                 'deleted_ids' => $result['ids'],
                 'shares_removed' => $result['shares_removed'],
+                'lites_removed' => $result['lites_removed'],
             ]);
             return;
         }
@@ -375,6 +508,9 @@ final class MediaWatchApi
         if (!$this->isVideoFile($file)) {
             throw new RuntimeException('Not a recognized video file: ' . $file);
         }
+        if (MediaWatchLiteProfile::isLiteCopy($file)) {
+            throw new RuntimeException('A lite copy cannot be registered, register its original: ' . $file);
+        }
         $parsed = $this->parseEpisode(basename($file));
         return [
             'file' => $file,
@@ -399,6 +535,12 @@ final class MediaWatchApi
             }
             $path = $entry->getPathname();
             if (!$this->isVideoFile($path)) {
+                continue;
+            }
+            // `<name>.lite.mp4` is this app's own copy of the file next
+            // to it. Counted as a video it would register twice: as the
+            // movie's "largest file" rival or as a `-2` twin of an episode.
+            if (MediaWatchLiteProfile::isLiteCopy($path)) {
                 continue;
             }
             if ($this->looksLikeSample($path, $directory)) {

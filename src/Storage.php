@@ -19,6 +19,7 @@ final class MediaWatchStorage
     /** @var list<string> */
     private array $mediaRoots;
     private string $shareDir;
+    private ?MediaWatchLiteQueue $lite = null;
 
     /**
      * @param list<string> $mediaRoots
@@ -36,9 +37,36 @@ final class MediaWatchStorage
         ]);
         $this->pdo->exec('PRAGMA journal_mode = WAL');
         $this->pdo->exec('PRAGMA synchronous = NORMAL');
+        // The queue is written by web requests, the timer and the remux
+        // runner at once; wait for the write lock instead of failing.
+        $this->pdo->exec('PRAGMA busy_timeout = 10000');
         $this->mediaRoots = $mediaRoots;
         $this->shareDir = $shareDir;
         $this->ensureSchema();
+    }
+
+    public function attachLite(MediaWatchLiteQueue $lite): void
+    {
+        $this->lite = $lite;
+    }
+
+    public function lite(): MediaWatchLiteQueue
+    {
+        if ($this->lite === null) {
+            throw new LogicException('Lite queue is not attached; build the storage through app_storage().');
+        }
+        return $this->lite;
+    }
+
+    public function pdo(): PDO
+    {
+        return $this->pdo;
+    }
+
+    /** @return list<string> */
+    public function mediaRoots(): array
+    {
+        return $this->mediaRoots;
     }
 
     public function get(string $id): ?array
@@ -74,8 +102,30 @@ final class MediaWatchStorage
             $mimeType = $this->detectMimeType($resolvedPath);
         }
 
+        if (MediaWatchLiteProfile::isLiteCopy($resolvedPath)) {
+            throw new InvalidArgumentException('A lite copy cannot be registered as a record: ' . $resolvedPath);
+        }
+
         $probe = $this->probeVideo($resolvedPath);
-        $remux = $this->decideRemux($id, $resolvedPath, $probe);
+        $existing = $this->get($id);
+        $liteOn = $this->lite !== null && $this->lite->enabled();
+        if ($liteOn) {
+            // With lite copies on, nothing new goes to Share/. A share
+            // file made earlier for this very file keeps serving until
+            // the lite copy replaces it; one made for another file is
+            // stale and is dropped by the lite evaluation below.
+            $sameFile = $existing !== null && $existing['file_path'] === $resolvedPath;
+            $remux = [
+                'status' => $sameFile ? $existing['remux_status'] : '',
+                'share_path' => $sameFile ? $existing['share_path'] : '',
+                'error' => $sameFile ? $existing['remux_error'] : '',
+            ];
+        } else {
+            if ($existing !== null) {
+                $this->lite?->forgetIfSourceChanged($existing, $resolvedPath);
+            }
+            $remux = $this->decideRemux($id, $resolvedPath, $probe);
+        }
 
         $now = gmdate('c');
         $stmt = $this->pdo->prepare(
@@ -124,7 +174,15 @@ final class MediaWatchStorage
             ':updated_at' => $now,
         ]);
 
-        if ($remux['status'] === 'pending') {
+        if ($liteOn) {
+            $this->lite->evaluate(
+                $id,
+                $existing,
+                (int) ($record['lite_priority'] ?? 0),
+                false,
+                (string) ($record['lite_queued_at'] ?? '')
+            );
+        } elseif ($remux['status'] === 'pending') {
             $this->spawnRemuxWorker($id);
         }
 
@@ -154,7 +212,7 @@ final class MediaWatchStorage
     public function listSeriesEpisodes(string $parentId): array
     {
         $stmt = $this->pdo->prepare(
-            "SELECT id, title, duration_seconds, remux_status
+            "SELECT *
                FROM records
               WHERE id LIKE :prefix ESCAPE '\\'
               ORDER BY id"
@@ -180,6 +238,7 @@ final class MediaWatchStorage
                 'episode' => (int) $m[2],
                 'duration_seconds' => (int) $row['duration_seconds'],
                 'remux_status' => (string) $row['remux_status'],
+                'record' => $this->mapRow($row),
             ];
         }
         // Order: season ascending, then episode ascending.
@@ -201,7 +260,7 @@ final class MediaWatchStorage
     public function sweepMissing(): array
     {
         $deleted = [];
-        $rows = $this->pdo->query('SELECT id, file_path, share_path FROM records');
+        $rows = $this->pdo->query('SELECT * FROM records')->fetchAll();
         foreach ($rows as $row) {
             $filePath = (string) $row['file_path'];
             if ($filePath !== '' && is_file($filePath)) {
@@ -214,6 +273,8 @@ final class MediaWatchStorage
                 if ($sharePath !== '' && is_file($sharePath)) {
                     @unlink($sharePath);
                 }
+                // The lite copy sits next to the original that is gone.
+                $this->lite?->removeCopies($this->mapRow($row));
             }
         }
         return $deleted;
@@ -243,11 +304,15 @@ final class MediaWatchStorage
      * Used when the source download itself is being deleted, so the share
      * copy must not linger until the hourly sweep.
      *
-     * @return array{ids: list<string>, shares_removed: int}
+     * The lite copies next to the originals go too, and the folders they
+     * leave empty (a torrent client deletes only its own files, so the
+     * lite copy would otherwise keep the release folder alive).
+     *
+     * @return array{ids: list<string>, shares_removed: int, lites_removed: int}
      */
     public function purge(string $id, bool $cascade): array
     {
-        $sql = 'SELECT id, share_path FROM records WHERE id = :id';
+        $sql = 'SELECT * FROM records WHERE id = :id';
         $params = [':id' => $id];
         if ($cascade) {
             // substr() instead of LIKE: ids may contain `_`, a LIKE wildcard.
@@ -259,6 +324,7 @@ final class MediaWatchStorage
         $stmt->execute($params);
         $ids = [];
         $shares = 0;
+        $lites = 0;
         foreach ($stmt->fetchAll() as $row) {
             $rowId = (string) $row['id'];
             if (!$this->delete($rowId)) {
@@ -269,8 +335,11 @@ final class MediaWatchStorage
             if ($sharePath !== '' && is_file($sharePath) && @unlink($sharePath)) {
                 $shares++;
             }
+            if ($this->lite?->removeCopies($this->mapRow($row))) {
+                $lites++;
+            }
         }
-        return ['ids' => $ids, 'shares_removed' => $shares];
+        return ['ids' => $ids, 'shares_removed' => $shares, 'lites_removed' => $lites];
     }
 
     public function delete(string $id): bool
@@ -315,12 +384,86 @@ final class MediaWatchStorage
             'share_path' => 'TEXT NOT NULL DEFAULT ""',
             'remux_status' => 'TEXT NOT NULL DEFAULT ""',
             'remux_error' => 'TEXT NOT NULL DEFAULT ""',
+            // Lite copies. `lite_status` '' means "never evaluated"
+            // (registered before the feature or while it was off).
+            'lite_status' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_mode' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_path' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_error' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_priority' => 'INTEGER NOT NULL DEFAULT 0',
+            'lite_queued_at' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_attempts' => 'INTEGER NOT NULL DEFAULT 0',
+            'lite_job_id' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_worker' => 'TEXT NOT NULL DEFAULT ""',
+            'lite_lease_until' => 'INTEGER NOT NULL DEFAULT 0',
+            'lite_started_at' => 'INTEGER NOT NULL DEFAULT 0',
+            'lite_percent' => 'REAL NOT NULL DEFAULT 0',
+            'lite_fps' => 'REAL NOT NULL DEFAULT 0',
+            'source_size' => 'INTEGER NOT NULL DEFAULT 0',
+            'source_mtime' => 'INTEGER NOT NULL DEFAULT 0',
         ];
         foreach ($migrations as $col => $defn) {
             if (!isset($columns[$col])) {
                 $this->pdo->exec("ALTER TABLE records ADD COLUMN $col $defn");
             }
         }
+
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS lite_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )'
+        );
+    }
+
+    /**
+     * What `/watch/<id>` and `/stream/<id>?share=1` serve for a record.
+     * Order: the lite copy, then the file in Share/ made by the old remux
+     * worker, then the original when it is known to play — so no link
+     * breaks while records move from Share/ to lite copies.
+     *
+     * Modes: `lite`, `share`, `original` (playable, `path` set), `pending`
+     * (a copy is queued or being made), `failed`, `unplayable`.
+     *
+     * @param array<string,mixed> $record as returned by get()
+     * @return array{mode:string,path:string,mime:string}
+     */
+    public function playback(array $record): array
+    {
+        $liteStatus = (string) ($record['lite_status'] ?? '');
+        $remuxStatus = (string) ($record['remux_status'] ?? '');
+        $litePath = (string) ($record['lite_path'] ?? '');
+        $sharePath = (string) ($record['share_path'] ?? '');
+        $filePath = (string) ($record['file_path'] ?? '');
+        $mime = trim((string) ($record['mime_type'] ?? ''));
+
+        if ($liteStatus === 'ready' && $litePath !== '' && is_file($litePath)) {
+            return ['mode' => 'lite', 'path' => $litePath, 'mime' => 'video/mp4'];
+        }
+        if ($remuxStatus === 'ready' && $sharePath !== '' && is_file($sharePath)) {
+            return ['mode' => 'share', 'path' => $sharePath, 'mime' => 'video/mp4'];
+        }
+        $original = ['mode' => 'original', 'path' => $filePath, 'mime' => $mime !== '' ? $mime : 'video/mp4'];
+        if ($liteStatus === 'not_needed') {
+            return $original;
+        }
+        // Registered under the old rule "this extension plays as it is".
+        // Such a record keeps playing its original while its lite copy is
+        // queued, exactly as it did before.
+        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        $legacyPlayable = $remuxStatus === 'not_needed'
+            || ($liteStatus === '' && in_array($ext, self::BROWSER_PLAYABLE_EXTS, true));
+        if ($legacyPlayable) {
+            return $original;
+        }
+        if (in_array($liteStatus, ['pending', 'running'], true)
+            || ($liteStatus === '' && in_array($remuxStatus, ['pending', 'running'], true))) {
+            return ['mode' => 'pending', 'path' => '', 'mime' => ''];
+        }
+        if ($liteStatus === 'failed') {
+            return ['mode' => 'failed', 'path' => '', 'mime' => ''];
+        }
+        return ['mode' => 'unplayable', 'path' => '', 'mime' => ''];
     }
 
     /**
@@ -641,7 +784,8 @@ final class MediaWatchStorage
         return is_string($mime) && $mime !== '' ? $mime : 'application/octet-stream';
     }
 
-    private function mapRow(array $row): array
+    /** @internal shared with MediaWatchLiteQueue */
+    public function mapRow(array $row): array
     {
         return [
             'id' => (string) ($row['id'] ?? ''),
@@ -657,6 +801,21 @@ final class MediaWatchStorage
             'share_path' => (string) ($row['share_path'] ?? ''),
             'remux_status' => (string) ($row['remux_status'] ?? ''),
             'remux_error' => (string) ($row['remux_error'] ?? ''),
+            'lite_status' => (string) ($row['lite_status'] ?? ''),
+            'lite_mode' => (string) ($row['lite_mode'] ?? ''),
+            'lite_path' => (string) ($row['lite_path'] ?? ''),
+            'lite_error' => (string) ($row['lite_error'] ?? ''),
+            'lite_priority' => (int) ($row['lite_priority'] ?? 0),
+            'lite_queued_at' => (string) ($row['lite_queued_at'] ?? ''),
+            'lite_attempts' => (int) ($row['lite_attempts'] ?? 0),
+            'lite_job_id' => (string) ($row['lite_job_id'] ?? ''),
+            'lite_worker' => (string) ($row['lite_worker'] ?? ''),
+            'lite_lease_until' => (int) ($row['lite_lease_until'] ?? 0),
+            'lite_started_at' => (int) ($row['lite_started_at'] ?? 0),
+            'lite_percent' => (float) ($row['lite_percent'] ?? 0),
+            'lite_fps' => (float) ($row['lite_fps'] ?? 0),
+            'source_size' => (int) ($row['source_size'] ?? 0),
+            'source_mtime' => (int) ($row['source_mtime'] ?? 0),
             'created_at' => (string) ($row['created_at'] ?? ''),
             'updated_at' => (string) ($row['updated_at'] ?? ''),
         ];

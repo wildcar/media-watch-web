@@ -5,6 +5,12 @@ cross-repo log is `../AGENTS/HISTORY.md`.
 
 ---
 
+## 2026-12-16 · Lite copies: one playable MP4 next to every original
+- What: with `lite_enabled`, registration probes the file and takes one of three paths (original fits / fast copy by this host / full encode from a queue); `/api/lite/*` for a pull worker with its own token and 5-minute leases; `bin/lite-local.php` encodes here when the worker is away and yields a job under 50 %; watch/series pages show progress and two downloads; `worker/lite_worker.py`; `bin/backfill-lite.php`. Off by default.
+- Why: share files were as heavy as the originals (up to 19 GB) and did not open everywhere (black frame, missing sound on iPhone/iPad); `.avi`/`mpeg4` had no playable version; `Share/` took 199 GB.
+- Files: `src/{LiteProfile,LiteQueue,LiteRunner,Storage,Api,bootstrap}.php`, `public/{watch,series,stream}.php`, `bin/{lite-remux,lite-local,backfill-lite,sweep-missing}.php`, `worker/`, `deploy/media-watch-lite.*`, `tests/{api_smoke,lite_checks}.php`, `docs/adr/0001-lite-copies.md`, docs.
+- Next: Plex merge experiment by hand, then deploy with the switch off, worker on `homepc`, switch on, backfill.
+
 ## 2026-12-15 · HEVC share files tagged hvc1
 - What: the remux worker adds `-tag:v hvc1` when the copied video is HEVC (`Storage::shareVideoTag`); new `bin/backfill-hvc1.php` re-tags existing share files by stream copy; the smoke test builds HEVC and H.264 clips and checks the tags (51 checks), with its own share dir.
 - Why: `/watch/rt-6803897` showed a black frame with sound on iPhone and iPad — the share mp4 carried ffmpeg's default `hev1`, which Apple players do not open.

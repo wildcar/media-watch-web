@@ -15,7 +15,10 @@ recipe. Shared host facts (the media host identity, common deploy patterns, the
   `500` with `PDOException: could not find driver` in the Apache error log.
 - Needs `ffprobe` + `ffmpeg` on PATH for dimension probing and the remux worker.
 - Media files stay on their existing storage paths; the app only references them and
-  must never modify or transcode the original.
+  must never modify the original. Lite copies are written next to the originals, so
+  `www-data` needs write access to the media folders.
+- For lite copies ffmpeg must have `libx264` and the `zscale`, `tonemap`, `yadif`
+  filters (ffmpeg 6.1.1 on `homesrv` has them).
 
 ## Configuration keys
 
@@ -30,7 +33,21 @@ Env first, then `config.local.php` overrides (`cp config.local.php.example …`)
 | `MEDIA_WATCH_API_TOKEN` | (empty) | Bearer token for `/api/*`; empty ⇒ `503` |
 | `MEDIA_WATCH_SHARE_DIR` | `/mnt/storage/Media/Video/Share` | remuxed mp4 output dir (`www-data:www-data`) |
 | `MEDIA_WATCH_USE_XSENDFILE` | off | hand downloads to Apache via `X-Sendfile` |
-| `MEDIA_WATCH_PHP_CLI` | `/usr/bin/php` | PHP binary the remux worker is spawned with |
+| `MEDIA_WATCH_PHP_CLI` | `/usr/bin/php` | PHP binary the remux worker and the fast-copy runner are spawned with |
+| `MEDIA_WATCH_LITE_ENABLED` / `lite_enabled` | off | master switch of lite copies |
+| `MEDIA_WATCH_WORKER_TOKEN` / `worker_token` | (empty) | Bearer token of the encode worker; empty ⇒ worker calls answer `503` |
+| `MEDIA_WATCH_MEDIA_BASE` / `media_base` | `/mnt/storage/Media` | the folder the worker's share points at; job paths are relative to it |
+| `MEDIA_WATCH_LITE_TMP_DIR` / `lite_tmp_dir` | `<media_base>/Video/.lite-tmp` | unfinished copies; same filesystem as the media, outside Plex libraries |
+| `lite_height`, `lite_crf`, `lite_maxrate_kbps`, `lite_preset` | 1080, 22, 5000, `medium` | encode profile |
+| `lite_light_kbps` | 6000 | H.264 at or under this is stream-copied instead of encoded |
+| `lite_encode_all` | off | encode light sources too |
+| `lite_lease_seconds` | 300 | a silent holder loses its job after this long |
+| `lite_min_free_gb` | 50 | no job is handed out below this much free space |
+| `lite_max_attempts` | 3 | failed attempts before a job stays `failed` |
+| `lite_local_enabled`, `lite_local_idle_seconds` | on, 180 | this host encodes after that long without the worker |
+| `MEDIA_WATCH_FFMPEG_BIN`, `MEDIA_WATCH_FFPROBE_BIN` | `ffmpeg`, `ffprobe` | binaries |
+
+Every `lite_*` key also has an env form `MEDIA_WATCH_LITE_*` (upper-cased).
 
 Never commit a real `config.local.php` or the SQLite db (both gitignored).
 
@@ -78,5 +95,7 @@ curl -sI -H 'Range: bytes=0-1' 'https://v.wildcar.ru/stream/<media_id>?download=
 sudo -u www-data git -C /opt/media-watch-web pull --ff-only   # php-fpm picks up source; no restart
 ```
 
-Scheduled job: `media-watch-sweep.timer` (hourly) runs `bin/sweep-missing.php
---quiet` (`deploy/media-watch-sweep.{timer,service}`).
+Scheduled jobs: `media-watch-sweep.timer` (hourly) runs `bin/sweep-missing.php
+--quiet`; `media-watch-lite.timer` (every minute) runs `bin/lite-local.php --quiet`
+— lite queue housekeeping and, when the worker is away, the encode itself. Units in
+`deploy/`. Rollout of lite copies: `deploy/README.md`, "Lite copies".

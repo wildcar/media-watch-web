@@ -36,39 +36,59 @@ $filename = trim(basename((string) ($record['file_path'] ?? '')));
 $ext = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
 $siteName = (string) app_config()['site_name'];
 
-$remuxStatus = (string) ($record['remux_status'] ?? '');
-$browserPlayableExt = in_array($ext, ['mp4', 'm4v', 'webm', 'ogv', 'mov'], true);
+// What to render in place of the player. The choice of the source file
+// is shared with stream.php (MediaWatchStorage::playback):
+//   `lite` / `share` / `original` → <video> with that file;
+//   `pending`    → a copy is queued or being made: progress + auto-refresh;
+//   `failed`     → no copy could be made: the reason + download link;
+//   `unplayable` → "Воспроизведение здесь невозможно".
+$playback = app_storage()->playback($record);
+$playerMode = $playback['mode'];
+$isPlayable = in_array($playerMode, ['lite', 'share', 'original'], true);
+$playerSrc = match ($playerMode) {
+    'lite', 'share' => $shareStreamUrl,
+    'original' => $originalStreamUrl,
+    default => '',
+};
+$playerMime = $playback['mime'];
 
-// Decide what (if anything) to render in place of the player.
-//   `play_original` → original file directly in <video>.
-//   `play_share`    → use the remuxed mp4 in /mnt/.../Share.
-//   `pending`       → "Идёт подготовка..." with meta-refresh.
-//   `unplayable`    → "Воспроизведение здесь невозможно".
-if ($browserPlayableExt || $remuxStatus === 'not_needed') {
-    $playerMode = 'play_original';
-    $playerSrc = $originalStreamUrl;
-    $playerMime = $mimeType !== '' ? $mimeType : 'video/mp4';
-} elseif ($remuxStatus === 'ready') {
-    $playerMode = 'play_share';
-    $playerSrc = $shareStreamUrl;
-    $playerMime = 'video/mp4';
-} elseif ($remuxStatus === 'pending' || $remuxStatus === 'running') {
-    $playerMode = 'pending';
-    $playerSrc = '';
-    $playerMime = '';
-} else {
-    $playerMode = 'unplayable';
-    $playerSrc = '';
-    $playerMime = '';
+$liteStatus = (string) ($record['lite_status'] ?? '');
+$liteMode = (string) ($record['lite_mode'] ?? '');
+
+// While waiting: where the job stands. `null` for a record that still
+// waits for the old remux worker (registered with lite copies off).
+$progress = $playerMode === 'pending' && in_array($liteStatus, ['pending', 'running'], true)
+    ? app_lite()->progress($record)
+    : null;
+
+// Why there is no copy, in words a viewer can use, plus the technical
+// message as a small detail line when the cause is not a known one.
+$failReason = '';
+$failDetail = '';
+if ($playerMode === 'failed') {
+    $reason = MediaWatchLiteQueue::failReason((string) ($record['lite_error'] ?? ''));
+    $failReason = $reason['text'];
+    $failDetail = $reason['detail'];
 }
+
+// The lite copy of an encoded source is smaller than the original; the
+// preview must be told the size of what it will actually get.
+if ($playerMode === 'lite' && $liteMode === 'encode' && $videoWidth > 0 && $videoHeight > 0) {
+    [$videoWidth, $videoHeight] = app_lite()->profile()->targetSize($videoWidth, $videoHeight);
+}
+
+// Downloads: the lite copy when there is one, and always the original.
+$originalPath = (string) ($record['file_path'] ?? '');
+$originalSize = is_file($originalPath) ? (int) filesize($originalPath) : 0;
+$liteSize = $playerMode === 'lite' ? (int) filesize($playback['path']) : 0;
+$liteDownloadUrl = $shareStreamUrl . '&download=1';
+$liteFilename = $playerMode === 'lite' ? basename($playback['path']) : '';
 
 // og:video should point at whatever is actually playable, so Telegram
 // can build an inline preview. If nothing is playable yet, drop the
 // video tags entirely — clients will render a plain article card.
-$ogVideoUrl = $playerMode === 'play_original' || $playerMode === 'play_share'
-    ? $playerSrc
-    : '';
-$ogVideoType = $playerMode === 'play_share' ? 'video/mp4' : $mimeType;
+$ogVideoUrl = $isPlayable ? $playerSrc : '';
+$ogVideoType = $isPlayable ? $playerMime : '';
 ?>
 <!doctype html>
 <html lang="ru">
@@ -79,7 +99,7 @@ $ogVideoType = $playerMode === 'play_share' ? 'video/mp4' : $mimeType;
     <meta name="description" content="<?= e($ogDescription) ?>">
     <meta name="robots" content="noindex">
 <?php if ($playerMode === 'pending'): ?>
-    <meta http-equiv="refresh" content="20">
+    <meta http-equiv="refresh" content="30">
 <?php endif; ?>
 
     <meta property="og:title" content="<?= e($title) ?>">
@@ -182,6 +202,26 @@ $ogVideoType = $playerMode === 'play_share' ? 'video/mp4' : $mimeType;
             line-height: 1.5;
         }
         .placeholder strong { color: var(--text); }
+        .placeholder .detail {
+            display: block;
+            margin-top: 0.75rem;
+            font-size: 0.8rem;
+            opacity: 0.7;
+            word-break: break-word;
+        }
+        .progress {
+            width: min(24rem, 80vw);
+            height: 0.5rem;
+            margin: 1rem auto 0.5rem;
+            border-radius: 0.25rem;
+            background: rgba(148, 163, 184, 0.24);
+            overflow: hidden;
+        }
+        .progress span {
+            display: block;
+            height: 100%;
+            background: #38bdf8;
+        }
         .meta {
             padding: 1rem 1.25rem 1.25rem;
             border-top: 1px solid var(--line);
@@ -212,7 +252,7 @@ $ogVideoType = $playerMode === 'play_share' ? 'video/mp4' : $mimeType;
             <h1><?= e($title) ?></h1>
         </header>
 
-<?php if ($playerMode === 'play_original' || $playerMode === 'play_share'): ?>
+<?php if ($isPlayable): ?>
         <video
             controls
             preload="metadata"
@@ -223,12 +263,55 @@ $ogVideoType = $playerMode === 'play_share' ? 'video/mp4' : $mimeType;
             <source src="<?= e($playerSrc) ?>" type="<?= e($playerMime) ?>">
             Ваш браузер не поддерживает встроенное воспроизведение этого формата.
         </video>
-<?php elseif ($playerMode === 'pending'): ?>
+<?php elseif ($playerMode === 'pending' && $progress === null): ?>
         <div class="placeholder">
             <div>
                 <strong>Идёт подготовка к воспроизведению.</strong><br>
                 Файл перепаковывается в формат, понятный браузеру. Страница
-                обновится сама через 20 секунд.
+                обновится сама через полминуты.
+            </div>
+        </div>
+<?php elseif ($playerMode === 'pending' && $progress['state'] === 'running' && $progress['mode'] === 'encode'): ?>
+        <div class="placeholder">
+            <div>
+                <strong>Версия для просмотра готовится: <?= e(number_format($progress['percent'], 0, ',', ' ')) ?>&nbsp;%</strong>
+                <div class="progress"><span style="width: <?= (int) round($progress['percent']) ?>%"></span></div>
+<?php if ($progress['eta_seconds'] !== null): ?>
+                Осталось примерно <?= e(format_eta($progress['eta_seconds'])) ?>.
+<?php else: ?>
+                Кодирование только началось.
+<?php endif; ?>
+                Страница обновляется сама.
+            </div>
+        </div>
+<?php elseif ($playerMode === 'pending' && $progress['mode'] === 'encode'): ?>
+        <div class="placeholder">
+            <div>
+                <strong>Версия для просмотра ждёт своей очереди.</strong><br>
+<?php if ($progress['ahead'] > 0): ?>
+                Перед ней в очереди: <?= (int) $progress['ahead'] ?>.
+<?php else: ?>
+                Она первая в очереди.
+<?php endif; ?>
+                Кодирование одного фильма занимает от 40 минут до нескольких часов.
+                Страница обновляется сама.
+            </div>
+        </div>
+<?php elseif ($playerMode === 'pending'): ?>
+        <div class="placeholder">
+            <div>
+                <strong>Версия для просмотра готовится.</strong><br>
+                Это займёт несколько минут. Страница обновляется сама.
+            </div>
+        </div>
+<?php elseif ($playerMode === 'failed'): ?>
+        <div class="placeholder">
+            <div>
+                <strong>Посмотреть это видео в браузере не получится.</strong><br>
+                <?= e($failReason) ?> Оригинал можно скачать по ссылке ниже.
+<?php if ($failDetail !== ''): ?>
+                <span class="detail"><?= e($failDetail) ?></span>
+<?php endif; ?>
             </div>
         </div>
 <?php else: ?>
@@ -246,8 +329,17 @@ $ogVideoType = $playerMode === 'play_share' ? 'video/mp4' : $mimeType;
 <?php endif; ?>
 
         <div class="meta">
+<?php if ($playerMode === 'lite'): ?>
             <div class="download">
-                📥 <a href="<?= e($downloadUrl) ?>" download="<?= e($filename) ?>">Скачать файл</a>
+                📥 <a href="<?= e($liteDownloadUrl) ?>" download="<?= e($liteFilename) ?>">Скачать лёгкую версию</a>
+                <span>(<?= e(format_size($liteSize)) ?>, 1080p)</span>
+            </div>
+<?php endif; ?>
+            <div class="download">
+                📥 <a href="<?= e($downloadUrl) ?>" download="<?= e($filename) ?>"><?= $playerMode === 'lite' ? 'Скачать оригинал' : 'Скачать файл' ?></a>
+<?php if ($originalSize > 0): ?>
+                <span>(<?= e(format_size($originalSize)) ?>)</span>
+<?php endif; ?>
 <?php if ($filename !== ''): ?>
                 <span class="filename"><?= e($filename) ?></span>
 <?php endif; ?>

@@ -3,12 +3,22 @@
 Small Apache + PHP application that exposes browser playback links for local
 video files already stored on the media host.
 
-The app does **not** upload video into Telegram. Browser-playable files stream
-**as is** over HTTP Range; files a browser can't play (e.g. an mkv) get a
-one-time background **remux** into an mp4 — the video stream is copied
-untouched and only the audio is re-encoded to stereo AAC, so there is no full
-transcode (truly incompatible video codecs are refused, not re-encoded). Watch
-pages carry Open Graph metadata so Telegram builds a rich preview for the link.
+The app does **not** upload video into Telegram and never modifies an original.
+Watch pages carry Open Graph metadata so Telegram builds a rich preview for the
+link.
+
+What the page plays depends on one switch, `lite_enabled`:
+
+- **On — lite copies.** Every file gets a version that plays on any device. A
+  file that already does (H.264 up to 1080p and 6 Mbit/s with stereo AAC in an
+  mp4) plays as it is. Otherwise the app writes `<name>.lite.mp4` next to the
+  original: H.264 1080p, about 4 Mbit/s, stereo AAC. Light sources get a stream
+  copy in minutes on the media host. Heavy ones (4K, HEVC, HDR, `.avi`) are fully
+  encoded by a worker on a fast PC (`worker/`), 40 to 60 minutes per film, or by
+  the media host itself when the PC is off, 4 to 6 hours.
+- **Off (default) — remux.** Files a browser can't play get a one-time
+  background remux into `Share/<id>.mp4`: video copied, audio re-encoded to
+  stereo AAC, no transcode. Incompatible video codecs are refused.
 
 Default public base URL: `https://v.sitename.org`
 
@@ -17,17 +27,20 @@ Default public base URL: `https://v.sitename.org`
 - `GET /watch/<id>` — HTML page with Open Graph / Twitter Card metadata
   (`og:title`, `og:description`, `og:image`, `og:type=video.movie`, `og:url`,
   `twitter:card`) and an HTML5 `<video>` player. Browser-playable files play
-  directly; non-playable ones show a "preparing" state until the background
-  remux is `ready`, then play the remuxed mp4.
+  directly; the others show a "preparing" state (with lite copies: position in
+  the queue, then percent and time left) until their copy is ready. With a lite
+  copy the page offers two downloads, the lite version and the original.
 - `GET /series/<id>` — index page for a multi-episode series: episodes grouped
   by season, each linking to its own `/watch/<id>` page.
 - `GET /stream/<id>` — file streaming with MIME detection, `Accept-Ranges`,
-  `Content-Range`, `206 Partial Content`, and no transcoding (serves the
-  original file, or the remuxed mp4 once it is `ready`).
+  `Content-Range`, `206 Partial Content` (serves the original file;
+  `?share=1` serves the browser-playable copy).
 - HTTP registration API (Bearer-auth): `POST /api/register`,
   `GET /api/records`, `DELETE /api/records/{id}`. Consumed by the Telegram bot
   on download completion. A `register.php` / `delete.php` CLI does the same
   from the shell.
+- Lite-copy queue API under `/api/lite/` for the encode worker (its own token)
+  and `GET /api/lite/status` for the bot.
 - SQLite registry for title metadata, file paths, and remux state. Hourly
   `bin/sweep-missing.php` drops records whose file vanished from disk (and the
   matching remuxed mp4).
@@ -44,7 +57,10 @@ media-watch-web/
 ├── bin/
 │   ├── register.php            # CLI register (single file or directory)
 │   ├── delete.php              # CLI delete by id
-│   ├── remux-worker.php        # background mkv → mp4 remux
+│   ├── remux-worker.php        # background mkv → mp4 remux (lite copies off)
+│   ├── lite-remux.php          # lite copies: fast copies, one at a time
+│   ├── lite-local.php          # lite copies: minute tick, encodes when the worker is away
+│   ├── backfill-lite.php       # one-off: bring old records into the lite queue
 │   ├── sweep-missing.php       # hourly: drop records whose file is gone
 │   ├── backfill-dimensions.php # one-off: fill video_width/height
 │   ├── backfill-remux.php      # one-off: queue remux for old records
@@ -52,6 +68,12 @@ media-watch-web/
 │   └── wipe-records.php        # maintenance: clear the registry
 ├── deploy/
 │   ├── apache-vhost.conf
+│   ├── media-watch-sweep.{service,timer}
+│   ├── media-watch-lite.{service,timer}
+│   └── README.md
+├── worker/
+│   ├── lite_worker.py          # encode worker for a fast PC (Python 3.11+)
+│   ├── lite-worker.example.toml
 │   └── README.md
 ├── public/
 │   ├── .htaccess               # rewrites /watch /stream /series /api
@@ -61,7 +83,10 @@ media-watch-web/
 │   ├── stream.php
 │   └── api.php
 ├── src/
-│   ├── Storage.php             # SQLite registry + remux decision
+│   ├── Storage.php             # SQLite registry + remux decision + source choice
+│   ├── LiteProfile.php         # lite copies: rules and ffmpeg arguments
+│   ├── LiteQueue.php           # lite copies: queue, leases, files
+│   ├── LiteRunner.php          # lite copies: runs ffmpeg on this host
 │   ├── Streamer.php            # range streaming
 │   ├── Api.php                 # HTTP API handler
 │   └── bootstrap.php
@@ -83,6 +108,10 @@ Supported keys:
 - `MEDIA_WATCH_API_TOKEN` — Bearer token for the registration HTTP API.
   Empty/unset disables `POST /api/register` and `DELETE /api/records/{id}`
   (they answer `503`).
+
+Lite copies have their own group of keys (`lite_enabled`, `worker_token`,
+`media_base`, the encode profile, queue limits). They are listed with comments
+in `config.local.php.example` and in `AGENTS/ENV.md`.
 
 To override locally:
 
@@ -169,12 +198,19 @@ Response (200):
       "season": null,
       "episode": null,
       "watch_url": "https://v.sitename.org/watch/tt1160419",
-      "stream_url": "https://v.sitename.org/stream/tt1160419"
+      "stream_url": "https://v.sitename.org/stream/tt1160419",
+      "lite_status": "pending",
+      "lite_mode": "encode"
     }
   ],
   "warnings": []
 }
 ```
+
+`lite_status` is `""` while lite copies are off. `pending` or `running` means
+the link exists but the video is still being prepared (`lite_mode` tells how:
+`remux` takes minutes, `encode` up to hours); `not_needed` and `ready` mean it
+plays now; `failed` means no playable version could be made.
 
 Common error codes: `401 unauthorized`, `400 invalid_argument`,
 `400 invalid_json`, `400 no_records`, `503 api_disabled`.
@@ -203,6 +239,28 @@ disappeared here (e.g. dropped by `sweep-missing.php`).
 
 Removes a single record. Returns `{ "id", "deleted": true|false }` (`404` when
 the id was unknown).
+
+With `?purge=1` it also removes the child records (`<id>-sNNeNN` episodes), their
+share files and lite copies, and the folders the lite copies leave empty. The
+answer adds `deleted_ids`, `shares_removed`, `lites_removed`.
+
+### `GET /api/lite/status`
+
+State of the lite-copy queue, for the bot (its token works here) and for
+people:
+
+```json
+{
+  "enabled": true,
+  "queue_length": 3,
+  "current": { "id": "rt-6843582", "title": "Дюна", "percent": 41.5, "fps": 47.0, "worker": "homepc", "eta_seconds": 1234 },
+  "worker": { "name": "homepc", "last_seen": "2026-12-16T10:00:00+00:00", "seconds_ago": 12 },
+  "records": { "rt-6843582": { "status": "running", "mode": "encode", "percent": 41.5, "error": "", "reason": "" } }
+}
+```
+
+`records` is filled for the ids passed as `?ids=a,b,c`. The worker's own calls
+(`claim`, `heartbeat`, `complete`, `fail`) are described in `AGENTS/SPEC.md`.
 
 ## Local Development
 

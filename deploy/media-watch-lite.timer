@@ -1,0 +1,14 @@
+[Unit]
+Description=Minute tick of the media-watch-web lite-copy queue
+
+[Timer]
+# Every minute: returns jobs of a worker that went silent, removes stale
+# temporary files, and takes a job itself once the worker has been away
+# for lite_local_idle_seconds. While a run is encoding, the timer does
+# not start another one.
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

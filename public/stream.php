@@ -24,14 +24,18 @@ $wantShare = isset($_GET['share']) && $_GET['share'] !== '' && $_GET['share'] !=
 $asAttachment = isset($_GET['download']) && $_GET['download'] !== '' && $_GET['download'] !== '0';
 
 if ($wantShare) {
-    if ((string) $record['remux_status'] !== 'ready') {
+    // `?share=1` is the address of "the copy that plays in a browser".
+    // It went out in links and Telegram previews when that copy lived in
+    // Share/, so it stays and now serves the lite copy first.
+    $playback = app_storage()->playback($record);
+    if (!in_array($playback['mode'], ['lite', 'share', 'original'], true)) {
         http_response_code(404);
         header('Content-Type: text/plain; charset=UTF-8');
         echo 'Share file is not ready';
         exit;
     }
-    $filePath = (string) $record['share_path'];
-    $mimeType = 'video/mp4';
+    $filePath = $playback['path'];
+    $mimeType = $playback['mime'];
 } else {
     $filePath = (string) ($record['file_path'] ?? '');
     $mimeType = trim((string) ($record['mime_type'] ?? ''));

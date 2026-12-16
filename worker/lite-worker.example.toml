@@ -1,0 +1,29 @@
+# Settings of the lite-copy encode worker. Copy to `lite-worker.toml` next to
+# lite_worker.py (that name is git-ignored) and fill in.
+
+# Address of the site.
+server_url = "https://v.wildcar.ru"
+
+# The worker's own token: `worker_token` in the site's config.local.php.
+# Not the bot's api_token.
+token = ""
+
+# Where this machine sees the media share. The site sends paths relative to
+# it, such as "Video/Movie/Film.mkv".
+#   Windows:  '\\192.168.1.2\media'   (single quotes: backslashes stay as they are)
+#   Linux:    "/mnt/media"
+media_root = '\\192.168.1.2\media'
+
+# ffmpeg to run: a full path, or a name found through PATH. Needs libx264
+# and the zscale and tonemap filters.
+ffmpeg = "ffmpeg"
+
+# How often to ask for a job when there is none, in seconds.
+poll_seconds = 60
+
+# Name shown on the site and in the bot. Empty: the machine's host name.
+worker_name = ""
+
+# Write the log here instead of the console. Set it when the worker runs
+# without a window (Task Scheduler with pythonw.exe).
+log_file = ""

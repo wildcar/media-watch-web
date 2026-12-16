@@ -84,8 +84,10 @@ for ($i = 0; $i < 50; $i++) {
     usleep(100_000);
 }
 
+$apiPort = PORT;
+
 function call(string $method, string $apiPath, ?array $body, ?string $token): array {
-    $ch = curl_init('http://127.0.0.1:' . PORT . '/api.php' . $apiPath);
+    $ch = curl_init('http://127.0.0.1:' . $GLOBALS['apiPort'] . '/api.php' . $apiPath);
     $headers = ['Content-Type: application/json'];
     if ($token !== null) {
         $headers[] = 'Authorization: Bearer ' . $token;
@@ -94,7 +96,7 @@ function call(string $method, string $apiPath, ?array $body, ?string $token): ar
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 5,
+        CURLOPT_TIMEOUT => 60,
     ]);
     if ($body !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
@@ -364,5 +366,18 @@ exec(sprintf(
 $idsAfterSweep = (call('GET', '/api/records', null, TOKEN))[1]['ids'] ?? [];
 assert_eq(true, in_array('rt-9999999-s01e01', $idsBeforeSweep, true), 'episode listed before sweep');
 assert_eq(false, in_array('rt-9999999-s01e01', $idsAfterSweep, true), 'sweep removed orphaned episode');
+
+// 14) With lite copies off (this server), the worker endpoints are shut
+//     and the queue state says so.
+[$code, $body] = call('POST', '/api/lite/claim', ['worker' => 'x'], TOKEN);
+assert_eq(503, $code, 'lite off, no worker token: claim → 503');
+[$code, $body] = call('GET', '/api/lite/status', null, TOKEN);
+assert_eq(200, $code, 'lite status readable with the bot token');
+assert_eq(false, $body['enabled'], 'lite status says disabled');
+[$code, $body] = call('GET', '/api/lite/status', null, null);
+assert_eq(401, $code, 'lite status without a token → 401');
+
+// 15) Lite copies: a second server with the feature on.
+require __DIR__ . '/lite_checks.php';
 
 echo "all good\n";

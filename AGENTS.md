@@ -21,11 +21,17 @@ SDK — adapt any workspace-level "MCP server" instructions accordingly.
 
 Browser playback for local media. The bot downloads a movie/series/cartoon to
 `/mnt/storage/Media/Video/{Movie,Series,Cartoon}`, then calls `POST /api/register`
-here. This app stores a record, runs ffprobe, remuxes non-browser containers to
-`Share/<id>.mp4` in the background, and exposes `/watch/<id>` (and `/series/<id>`)
-pages with Telegram-friendly Open Graph metadata. It does **not** transcode video
-or re-upload into Telegram — it streams the file as-is over HTTP Range (or via
-`mod_xsendfile`).
+here. This app stores a record, runs ffprobe, and exposes `/watch/<id>` (and
+`/series/<id>`) pages with Telegram-friendly Open Graph metadata, streaming over
+HTTP Range (or via `mod_xsendfile`). It does not re-upload into Telegram and never
+modifies an original.
+
+What a browser cannot play gets a playable copy. With `lite_enabled` on this is a
+**lite copy** — one H.264 1080p / stereo AAC MP4 next to the original
+(`<name>.lite.mp4`): a stream copy for light sources, a full encode for heavy ones,
+done by a worker PC (`worker/`) or by this host when the worker is away. With it
+off (the default until rollout) the app remuxes into `Share/<id>.mp4` without
+transcoding, as it always did.
 
 ## Document Map
 
@@ -33,7 +39,7 @@ or re-upload into Telegram — it streams the file as-is over HTTP Range (or via
 |------|------|
 | `AGENTS.md` | This entrypoint. Repo map, workflow, rules. |
 | `CLAUDE.md` | Compatibility pointer to `AGENTS.md`. |
-| `AGENTS/SPEC.md` | Repo-local functional + technical spec: endpoints, schema, remux worker, sweep. Source of truth for behaviour. |
+| `AGENTS/SPEC.md` | Repo-local functional + technical spec: endpoints, schema, lite copies and their queue, remux worker, sweep. Source of truth for behaviour. |
 | `AGENTS/STATE.md` | Current snapshot: goal, now, next, open questions, deferred. Overwritten each iteration. |
 | `AGENTS/HISTORY.md` | Append-only iteration log, newest first. |
 | `AGENTS/MEMORY.md` | Durable repo-local facts not derivable from code. The ONLY agent memory store here. |
@@ -99,8 +105,14 @@ is already in the code, git history, or SPEC/STATE/HISTORY.
   endpoint validates it against
   `^(imdb-tt\d{7,10}|rt-\d+|yt-[A-Za-z0-9_-]{6,32}|dl-[a-f0-9]{12})$`. The bot owns
   the id; the app never derives one.
-- **Stereo AAC for share files** — browsers play 5.1 AAC silent; the remux worker
-  forces `-c:a aac -b:a 192k -ac 2`. Never relax this.
+- **Stereo AAC for every copy the app makes** (lite copies and share files) —
+  browsers play 5.1 AAC silent; always `-c:a aac -b:a 192k -ac 2`. Never relax this.
+- **Originals are never modified.** Copies are written next to them or to `Share/`.
+- **Only `MediaWatchLiteProfile` builds ffmpeg arguments for lite copies.** The
+  worker and the local encoder run the list the site hands out, so the profile
+  changes in one place.
+- **`*.lite.mp4` is the app's own namespace** in the media folders: registration
+  skips such files, purge and sweep delete them.
 - **`og:video:width`/`og:video:height` are required** for Telegram's inline player;
   use `noindex` (never `nofollow`) in robots meta.
 - **Secrets via env / `config.local.php`**, never committed. `MEDIA_WATCH_API_TOKEN`
@@ -112,7 +124,9 @@ is already in the code, git history, or SPEC/STATE/HISTORY.
 
 PHP 8.3 (`declare(strict_types=1)` everywhere, PSR-ish single-class files, PDO
 SQLite), Apache + `mod_php`/PHP-FPM + `mod_rewrite` (+ optional `mod_xsendfile`),
-external `ffprobe`/`ffmpeg`. No package manager — plain PHP, no Composer deps.
+external `ffprobe`/`ffmpeg`. No package manager — plain PHP, no Composer deps, and
+no `mbstring` (not installed everywhere; use `MediaWatchLiteProfile::clip`). The
+encode worker in `worker/` is one Python 3.11+ file, standard library only.
 
 ```bash
 # local dev (built-in server ignores .htaccess — use the *.php paths)
@@ -121,7 +135,8 @@ php -S 127.0.0.1:8080 -t public
 #   http://127.0.0.1:8080/watch.php?id=<id>   /series.php?id=<id>   /stream.php?id=<id>
 
 php -l public/watch.php                 # lint a file
-php tests/api_smoke.php                  # API smoke test (no PHPUnit)
+php tests/api_smoke.php                  # API smoke test (no PHPUnit); needs ffmpeg for the lite checks
+python3 -m unittest discover -s worker -p 'test_*.py'   # encode worker tests
 php bin/register.php --id=… --file=… --title=…   # CLI register
 php bin/sweep-missing.php                # drop rows whose file is gone
 
@@ -137,10 +152,11 @@ media-watch-web/
 ├── README.md                         # user-facing docs
 ├── docs/adr/                         # ADRs
 ├── public/        # web roots: index, watch.php, series.php, stream.php, api.php, .htaccess
-├── src/           # MediaWatchStorage, MediaWatchStreamer, MediaWatchApi, bootstrap.php
-├── bin/           # register / delete / remux-worker / sweep-missing / backfill-* / wipe-records
-├── deploy/        # apache-vhost.conf, systemd sweep timer+service, README
-├── tests/         # api_smoke.php
+├── src/           # MediaWatchStorage, MediaWatchStreamer, MediaWatchApi, Lite{Profile,Queue,Runner}, bootstrap.php
+├── bin/           # register / delete / remux-worker / sweep-missing / lite-remux / lite-local / backfill-* / wipe-records
+├── worker/        # lite_worker.py (encode worker for a fast PC), its tests, README
+├── deploy/        # apache-vhost.conf, systemd sweep + lite timers and services, README
+├── tests/         # api_smoke.php (+ lite_checks.php, included by it)
 ├── var/           # SQLite db (gitignored) + .gitkeep
 └── config.local.php.example
 ```

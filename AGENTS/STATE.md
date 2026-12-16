@@ -6,7 +6,9 @@ Repo-local snapshot. Overwrite each iteration. Cross-repo view → `../AGENTS/ST
 
 Browser playback pages for downloaded media on the media host: `/watch/<id>` +
 `/series/<id>` with Telegram-friendly OG previews, range/X-Sendfile streaming, and
-an HTTP register/sweep API driven by the bot — no transcode, no Telegram upload.
+an HTTP register/sweep API driven by the bot. Every record gets a version that plays
+on any device: the original when it already does, otherwise a lite copy
+(H.264 1080p, stereo AAC) next to it.
 
 ## Now
 
@@ -23,9 +25,34 @@ an HTTP register/sweep API driven by the bot — no transcode, no Telegram uploa
   HEVC share files (96 GiB, 0 failed) and the owner confirmed on an iPhone that
   `/watch/rt-6803897` now shows the picture.
 
+- 2026-12-16: **lite copies implemented, not deployed.** Three paths at
+  registration, the encode queue with `/api/lite/*`, local encoding
+  (`bin/lite-local.php` + `deploy/media-watch-lite.{service,timer}`), the watch and
+  series pages, `bin/backfill-lite.php`, and the worker (`worker/lite_worker.py`).
+  Everything sits behind `lite_enabled`, off by default: with it off the site
+  behaves as before. Checked on the dev host only: `php tests/api_smoke.php`
+  (lite checks run real ffmpeg, including the HDR chain and the real worker) and
+  the worker's unit tests. Nothing has run on `homesrv`, on `homepc`, on Windows, or
+  against Plex.
+
 ## Next
 
-- Nothing queued.
+Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
+
+1. By hand, before switching anything on: encode one film and one episode with the
+   profile, put the copies next to the originals, refresh Plex. Note whether Plex
+   merges the two files into one item and which version it picks when quality is
+   limited. Not merged → `.plexignore` with `*.lite.mp4` in the library roots.
+2. `git pull` on `homesrv` with `lite_enabled` off; install the lite timer.
+3. Install the worker on `homepc` (done by the `toolbox` session; it needs
+   `worker/lite_worker.py`, `worker/README.md` and the worker token).
+4. Set `worker_token`, `media_base`, `lite_enabled`; download one new film and
+   follow it from registration to `.lite.mp4`.
+5. `bin/backfill-lite.php --dry-run`, then for real. Expected on 2026-12-16 data:
+   23 fast copies, 28 encodes (about 12 h on the worker), 12 `Clip` records
+   untouched.
+6. When `Share/` is empty: remove `bin/remux-worker.php`, `bin/backfill-remux.php`,
+   `bin/backfill-hvc1.php`, `MEDIA_WATCH_SHARE_DIR`, `share_path`.
 
 ## Open questions
 
@@ -34,6 +61,16 @@ an HTTP register/sweep API driven by the bot — no transcode, no Telegram uploa
 - Original files that are served as they are (`not_needed`: mp4, mov) can carry
   `hev1` too. The app never modifies originals, so those would need a share copy.
   On 2026-12-15 all 12 such records on `homesrv` were H.264, so none is affected.
+- Does Plex merge `Name.mkv` and `Name.lite.mp4` into one item with two versions,
+  and does `.plexignore` with `*.lite.mp4` work on this Plex version? (Rollout
+  step 1.)
+- Can `www-data` write into every media folder on `homesrv`? A record whose folder
+  is not writable fails at registration with `not_writable:`. `Clip/` is 2775 group
+  `movie`; whether `www-data` is in that group was not checked (all 12 `Clip`
+  records need no copy today).
+- Tone-mapped colours have not been looked at by a person.
+- The duration check (within 2 s of the source) compares container durations. A
+  source with an audio track longer than its video could be refused; none seen.
 
 ## Deferred
 
