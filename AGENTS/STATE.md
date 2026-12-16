@@ -38,11 +38,13 @@ on any device: the original when it already does, otherwise a lite copy
   `lite_enabled` on, backfill done, 63 records — 11 `not_needed`, 22 fast copies
   (first one `ready` and served: `/watch/rt-5620949-s01e01`, 837 MB vs 1013 MB),
   28 encodes, 1 `failed`. Records still waiting keep playing from `Share`.
-  Open points: (a) no worker has ever called in, so this host encodes alone at
-  7–9 fps (~5 h per film, 28 in the queue); (b) `dl-1e5b0b3a5a99` failed with
-  `not_writable:` on `/mnt/storage/Media/Video/Clip/Промкаст`; (c) HDR colours and
-  the Plex merge are still unchecked; (d) the "720p" label fix (`watch.php`) is
-  pushed but needs one more `git pull` on `homesrv`.
+  Later the same evening: the `Clip` tree was opened to `www-data` and the failed
+  record re-queued (0 failed), the "720p" label fix is live. Open points:
+  (a) `homepc` called the API once (18:25:33 UTC, `--once`-like), the server's
+  running encode restarted from zero right after, then the worker went silent —
+  not yet a working install, `homesrv` still encodes alone at ~7 fps (~5 h per
+  film, 29 in the queue); (b) no full encode has finished on `homesrv` yet;
+  (c) HDR colours and the Plex merge are unchecked.
 
 ## Next
 
