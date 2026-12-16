@@ -40,27 +40,27 @@ on any device: the original when it already does, otherwise a lite copy
   28 encodes, 1 `failed`. Records still waiting keep playing from `Share`.
   Later the same evening: the `Clip` tree was opened to `www-data` and the failed
   record re-queued (0 failed), the "720p" label fix is live. Open points:
-  (a) `homepc` worker is installed and encoding (seen 18:34 UTC: 57 fps against the
-  server's 7, ~45 min per film), having taken the running job over from this host;
-  (b) no full encode has been seen through to `ready` yet;
-  (c) HDR colours and the Plex merge are unchecked.
+  (a) HDR colours are unchecked; (b) Plex merge is confirmed for a film only.
+- 2026-12-16 19:17 UTC, first full encode through: `rt-4243977` («Фокус Покус»)
+  encoded by `homepc` in about 45 min, 13.3 GB → 3.3 GB, 1916x1042, served by
+  `/watch` and `?share=1`. The owner's Plex shows the film as one item with two
+  versions (1080p 19.8 Mbps and 1080p 4.8 Mbps), so `Name.mkv` + `Name.lite.mp4`
+  merge in the film library and no `.plexignore` is needed there. `homepc` now
+  runs at 60–95 fps; 27 encodes and 5 fast copies left, 0 failed.
 
 ## Next
 
 Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
 
-1. By hand, before switching anything on: encode one film and one episode with the
-   profile, put the copies next to the originals, refresh Plex. Note whether Plex
-   merges the two files into one item and which version it picks when quality is
-   limited. Not merged → `.plexignore` with `*.lite.mp4` in the library roots.
+1. ~~Plex merge check~~ — seen on the live library 2026-12-16: a film merges into
+   one item with two versions. Still to look at: an episode, and which version
+   Plex picks by itself when quality is limited.
 2. ~~`git pull` on `homesrv`; install the lite timer~~ — done 2026-12-16, switch on.
-3. Install the worker on `homepc` (done by the `toolbox` session; it needs
-   `worker/lite_worker.py`, `worker/README.md` and the worker token).
-4. Set `worker_token`, `media_base`, `lite_enabled`; download one new film and
-   follow it from registration to `.lite.mp4`.
-5. `bin/backfill-lite.php --dry-run`, then for real. Expected on 2026-12-16 data:
-   23 fast copies, 28 encodes (about 12 h on the worker), 12 `Clip` records
-   untouched.
+3. ~~Worker on `homepc`~~ — installed by the `toolbox` session 2026-12-16, encoding.
+4. Download one new film and follow it from registration to `.lite.mp4` and to the
+   bot's second message (never seen live).
+5. ~~Backfill~~ — run 2026-12-16: 23 fast copies, 29 encodes, 11 untouched. Let the
+   queue drain (roughly a day on `homepc`), then check that `Share/` emptied.
 6. When `Share/` is empty: remove `bin/remux-worker.php`, `bin/backfill-remux.php`,
    `bin/backfill-hvc1.php`, `MEDIA_WATCH_SHARE_DIR`, `share_path`.
 
@@ -71,13 +71,12 @@ Rollout, in this order (commands in `deploy/README.md`, "Lite copies"):
 - Original files that are served as they are (`not_needed`: mp4, mov) can carry
   `hev1` too. The app never modifies originals, so those would need a share copy.
   On 2026-12-15 all 12 such records on `homesrv` were H.264, so none is affected.
-- Does Plex merge `Name.mkv` and `Name.lite.mp4` into one item with two versions,
-  and does `.plexignore` with `*.lite.mp4` work on this Plex version? (Rollout
-  step 1.)
-- Can `www-data` write into every media folder on `homesrv`? A record whose folder
-  is not writable fails at registration with `not_writable:`. `Clip/` is 2775 group
-  `movie`; whether `www-data` is in that group was not checked (all 12 `Clip`
-  records need no copy today).
+- Plex merges a film's `Name.mkv` and `Name.lite.mp4` into one item with two
+  versions (seen 2026-12-16). Not looked at: episodes, and whether `.plexignore`
+  with `*.lite.mp4` works on this Plex version (matters for `Clip` only).
+- `www-data` could not write into `Clip/<folder>` created by `movie` (2775, group
+  `movie`); the owner opened the `Clip` tree on 2026-12-16. Whether new folders
+  inherit that depends on how it was done (default ACL vs one-off).
 - Tone-mapped colours have not been looked at by a person.
 - The duration check (within 2 s of the source) compares container durations. A
   source with an audio track longer than its video could be refused; none seen.
