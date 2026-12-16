@@ -5,6 +5,11 @@ cross-repo log is `../AGENTS/HISTORY.md`.
 
 ---
 
+## 2026-12-16 · Worker tests: fake ffmpeg starts through the interpreter
+- What: the fake ffmpeg was a shebang script with an executable bit; the tests now start it as `python <script>` by wrapping `build_command`.
+- Why: on Windows (`homepc`) 5 of 18 tests failed — a script file cannot be launched there, so every test that reached ffmpeg got "cannot run ffmpeg". The worker itself was fine.
+- Files: `worker/test_lite_worker.py`, `worker/README.md`. Re-run on Windows still to be confirmed by the `toolbox` session.
+
 ## 2026-12-16 · Watch page: quality label follows the copy's real size
 - What: the "Скачать лёгкую версию" note showed a fixed "1080p"; it now names 1080p/720p/480p by the copy's long side, or nothing for smaller frames.
 - Why: first fast copy on `homesrv` was 1280x720 and was labelled 1080p.

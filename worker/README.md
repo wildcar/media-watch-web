@@ -141,5 +141,9 @@ exactly once through `{in}` and `{out}`.
 python3 -m unittest discover -s worker -p 'test_*.py'
 ```
 
-They run the worker against a fake site and a fake ffmpeg. `tests/api_smoke.php`
+On Windows the launcher is `py` (or `python`) instead of `python3`.
+
+They run the worker against a fake site and a fake ffmpeg. The fake is a Python
+script started through the interpreter that runs the tests, so it needs neither
+a shebang line nor an executable bit. `tests/api_smoke.php`
 in the repo root also runs the real worker against the real site code.

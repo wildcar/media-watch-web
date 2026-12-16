@@ -40,10 +40,9 @@ on any device: the original when it already does, otherwise a lite copy
   28 encodes, 1 `failed`. Records still waiting keep playing from `Share`.
   Later the same evening: the `Clip` tree was opened to `www-data` and the failed
   record re-queued (0 failed), the "720p" label fix is live. Open points:
-  (a) `homepc` called the API once (18:25:33 UTC, `--once`-like), the server's
-  running encode restarted from zero right after, then the worker went silent —
-  not yet a working install, `homesrv` still encodes alone at ~7 fps (~5 h per
-  film, 29 in the queue); (b) no full encode has finished on `homesrv` yet;
+  (a) `homepc` worker is installed and encoding (seen 18:34 UTC: 57 fps against the
+  server's 7, ~45 min per film), having taken the running job over from this host;
+  (b) no full encode has been seen through to `ready` yet;
   (c) HDR colours and the Plex merge are unchecked.
 
 ## Next

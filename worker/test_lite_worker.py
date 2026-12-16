@@ -6,11 +6,11 @@ python3 -m unittest discover -s worker -p 'test_*.py'
 from __future__ import annotations
 
 import json
-import stat
 import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 import lite_worker
 from lite_worker import Api, Settings, Worker, build_command, resolve_under
 
-FAKE_FFMPEG = """#!{python}
+# A Python script standing in for ffmpeg. It is started as `python <script>`,
+# never as a program of its own: Windows has no shebang lines and no
+# executable bit, so a script file cannot be launched there directly.
+FAKE_FFMPEG = """
 import signal, sys, time
 out = sys.argv[-1]
 mode = open(sys.argv[sys.argv.index("-i") + 1]).read().strip()
@@ -30,7 +33,7 @@ if mode == "fail":
     print("boom: invalid data", file=sys.stderr)
     sys.exit(1)
 for step in range(1, 11 if mode == "slow" else 3):
-    print(f"out_time_us={{step * 1000000}}\\nfps=25.0\\nprogress=continue", flush=True)
+    print(f"out_time_us={step * 1000000}\\nfps=25.0\\nprogress=continue", flush=True)
     time.sleep(0.1 if mode == "slow" else 0.01)
 """
 
@@ -88,9 +91,18 @@ class WorkerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "media"
         (self.root / "Video" / "Movie").mkdir(parents=True)
-        self.ffmpeg = Path(self.tmp.name) / "fake-ffmpeg"
-        self.ffmpeg.write_text(FAKE_FFMPEG.format(python=sys.executable))
-        self.ffmpeg.chmod(self.ffmpeg.stat().st_mode | stat.S_IXUSR)
+        self.ffmpeg = Path(self.tmp.name) / "fake_ffmpeg.py"
+        self.ffmpeg.write_text(FAKE_FFMPEG, encoding="utf-8")
+        # The worker starts `<ffmpeg> <args>`; put this interpreter in front so
+        # the same command works on Linux and on Windows.
+        real_build = lite_worker.build_command
+
+        def build_with_python(ffmpeg: str, argv: Any, source: Path, output: Path) -> list[str]:
+            return [sys.executable, *real_build(ffmpeg, argv, source, output)]
+
+        patcher = unittest.mock.patch.object(lite_worker, "build_command", build_with_python)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.site = FakeSite()
         self.addCleanup(self.site.close)
         self.addCleanup(self.tmp.cleanup)
