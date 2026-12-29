@@ -144,6 +144,25 @@ function format_size(int $bytes): string
     return number_format(max(1, (int) round($bytes / 1024 ** 2)), 0, ',', ' ') . ' МБ';
 }
 
+/**
+ * The usual name of a frame size (`1080p`, `720p`…), or '' for small frames.
+ * Films lose their black bars, on any side, so neither side alone tells the
+ * class: the frame is fitted into 16:9 and gets the nearest standard height.
+ */
+function quality_label(int $width, int $height): string
+{
+    $lines = max(min($width, $height), max($width, $height) * 9 / 16);
+    return match (true) {
+        $lines >= 1800 => '2160p',
+        $lines >= 1260 => '1440p',
+        $lines >= 900 => '1080p',
+        $lines >= 640 => '720p',
+        $lines >= 528 => '576p',
+        $lines >= 400 => '480p',
+        default => '',
+    };
+}
+
 /** `1 ч 20 мин` / `35 мин` / `меньше минуты`. */
 function format_eta(int $seconds): string
 {

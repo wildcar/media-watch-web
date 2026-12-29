@@ -71,6 +71,8 @@ if ($playerMode === 'failed') {
     $failDetail = $reason['detail'];
 }
 
+$originalQuality = quality_label($videoWidth, $videoHeight);
+
 // The lite copy of an encoded source is smaller than the original; the
 // preview must be told the size of what it will actually get.
 if ($playerMode === 'lite' && $liteMode === 'encode' && $videoWidth > 0 && $videoHeight > 0) {
@@ -83,15 +85,8 @@ $originalSize = is_file($originalPath) ? (int) filesize($originalPath) : 0;
 $liteSize = $playerMode === 'lite' ? (int) filesize($playback['path']) : 0;
 $liteDownloadUrl = $shareStreamUrl . '&download=1';
 $liteFilename = $playerMode === 'lite' ? basename($playback['path']) : '';
-// The usual name of the copy's frame size, by its long side. A fast copy
-// keeps the size of its source, so it is not always 1080p.
-$liteLong = max($videoWidth, $videoHeight);
-$liteQuality = match (true) {
-    $liteLong >= 1900 => '1080p',
-    $liteLong >= 1260 => '720p',
-    $liteLong >= 840 => '480p',
-    default => '',
-};
+// A fast copy keeps the size of its source; an encoded one may be smaller.
+$liteQuality = quality_label($videoWidth, $videoHeight);
 
 // og:video should point at whatever is actually playable, so Telegram
 // can build an inline preview. If nothing is playable yet, drop the
@@ -347,7 +342,7 @@ $ogVideoType = $isPlayable ? $playerMime : '';
             <div class="download">
                 📥 <a href="<?= e($downloadUrl) ?>" download="<?= e($filename) ?>"><?= $playerMode === 'lite' ? 'Скачать оригинал' : 'Скачать файл' ?></a>
 <?php if ($originalSize > 0): ?>
-                <span>(<?= e(format_size($originalSize)) ?>)</span>
+                <span>(<?= e(format_size($originalSize)) ?><?= $originalQuality !== '' ? ', ' . $originalQuality : '' ?>)</span>
 <?php endif; ?>
 <?php if ($filename !== ''): ?>
                 <span class="filename"><?= e($filename) ?></span>

@@ -18,7 +18,7 @@ declare(strict_types=1);
 const LITE_PORT = 18766;
 const WORKER_TOKEN = 'smoke-worker-token';
 
-require_once $root . '/src/LiteProfile.php';
+require_once $root . '/src/bootstrap.php';
 
 // --- Rules that need no file: classification and the ffmpeg arguments ---
 
@@ -117,6 +117,14 @@ $liteRoot = $tmp . '/lite';
 $base = $liteRoot . '/Media';
 $liteDb = $liteRoot . '/db.sqlite';
 $liteTmp = $base . '/Video/.lite-tmp';
+foreach ([
+    [3840, 1600, '2160p'], [1920, 1080, '1080p'], [1920, 800, '1080p'], [1440, 1080, '1080p'], [1080, 1920, '1080p'],
+    [1280, 720, '720p'], [1248, 520, '720p'], [960, 720, '720p'], [720, 576, '576p'], [1024, 432, '576p'],
+    [854, 480, '480p'], [640, 480, '480p'], [320, 240, ''], [0, 0, ''],
+] as [$w, $h, $label]) {
+    assert_eq($label, quality_label($w, $h), "quality label: $w x $h");
+}
+
 foreach (['Movie', 'Series/Show.S02', 'Series/Heavy.S01', 'Clip'] as $dir) {
     mkdir($base . '/Video/' . $dir, 0777, true);
 }
@@ -364,6 +372,13 @@ assert_eq('', lite_row($liteDb, 'rt-8000003')['share_path'], 'transition: share_
 assert_eq(true, str_contains($page, '<video') && str_contains($page, 'share=1'), 'ready: the page plays the lite copy');
 assert_eq(true, str_contains($page, 'Скачать лёгкую версию') && str_contains($page, 'Скачать оригинал'), 'ready: two download links');
 assert_eq(false, str_contains($page, '1080p'), 'ready: a small copy is not labelled 1080p');
+foreach ([[1248, 520, '720p'], [1920, 1080, '1080p'], [320, 240, '']] as [$w, $h, $label]) {
+    lite_sql($liteDb, "UPDATE records SET video_width = $w, video_height = $h, lite_mode = 'remux' WHERE id = 'rt-8000003'");
+    [$code, $page] = lite_get('/watch.php?id=rt-8000003');
+    preg_match_all('/<span>\(([^()]*)\)<\/span>/u', $page, $m);
+    $tail = $label === '' ? '' : ", $label";
+    assert_eq(true, count($m[1]) === 2 && str_ends_with($m[1][0], "Б$tail") && str_ends_with($m[1][1], "Б$tail"), "ready: $w x $h, both links say '$label'");
+}
 [$code, , $type] = lite_get('/stream.php?id=rt-8000003&share=1', true);
 assert_eq([200, 'video/mp4'], [$code, $type], 'ready: ?share=1 serves the lite copy');
 

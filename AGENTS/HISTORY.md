@@ -5,6 +5,12 @@ cross-repo log is `../AGENTS/HISTORY.md`.
 
 ---
 
+## 2026-12-29 · Watch page: right quality label, on both downloads
+- What: `quality_label()` picks the nearest standard height from both sides of the frame; the original gets the label too.
+- Why: a 1248x520 film (720p without bars) was called 480p, because 720p needed a width of 1260, and the original had no label.
+- Files: `src/bootstrap.php`, `public/watch.php`, `tests/lite_checks.php`.
+- Next: pull on `homesrv`.
+
 ## 2026-12-16 · Worker tests: fake ffmpeg starts through the interpreter
 - What: the fake ffmpeg was a shebang script with an executable bit; the tests now start it as `python <script>` by wrapping `build_command`.
 - Why: on Windows (`homepc`) 5 of 18 tests failed — a script file cannot be launched there, so every test that reached ffmpeg got "cannot run ffmpeg". The worker itself was fine.
