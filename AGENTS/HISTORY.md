@@ -9,7 +9,7 @@ cross-repo log is `../AGENTS/HISTORY.md`.
 - What: `quality_label()` picks the nearest standard height from both sides of the frame; the original gets the label too.
 - Why: a 1248x520 film (720p without bars) was called 480p, because 720p needed a width of 1260, and the original had no label.
 - Files: `src/bootstrap.php`, `public/watch.php`, `tests/lite_checks.php`.
-- Next: pull on `homesrv`.
+- Result: live on `homesrv`; `/watch/rt-6876658` shows 720p on both links (checked 2026-12-30).
 
 ## 2026-12-16 · Worker tests: fake ffmpeg starts through the interpreter
 - What: the fake ffmpeg was a shebang script with an executable bit; the tests now start it as `python <script>` by wrapping `build_command`.
